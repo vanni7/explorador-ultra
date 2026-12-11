@@ -386,6 +386,7 @@ private:
     index::IndexService *m_indexService = nullptr;
     index::ContentIndexService *m_contentIndexService = nullptr;
     QAction *m_contentIndexAction = nullptr;
+    QAction *m_updateIndexAction = nullptr;
     std::shared_ptr<thumbs::ThumbnailCache> m_thumbnailCache;
     thumbs::ThumbnailService *m_thumbnailService = nullptr;
     QAction *m_detailsAction = nullptr;
@@ -443,6 +444,8 @@ private:
     void runIndexWizard();
     void saveIndexRoots();
     void updateIndexLabel();
+    /// Menú Ver → Actualizar los índices ahora.
+    void updateIndexesNow();
     void saveContentIndexRoots();
     QToolButton *m_searchOptionsButton = nullptr;
     QHash<int, QAction *> m_scopeActions;   ///< Por SearchScope.

@@ -49,6 +49,12 @@ QString indexStateText(const index::RootStatus &status)
     case State::Ready:
         break;
     }
+    if (!status.automatic) {
+        // Solo se pone al día al abrir la aplicación o al pedirlo.
+        return status.pendingChanges
+            ? IndexDialog::tr("Hay cambios sin anotar: pulsa «Actualizar ahora»")
+            : IndexDialog::tr("Al día (se actualiza al abrir la aplicación o al pedirlo)");
+    }
     if (status.watching && !status.watchLimited) {
         return IndexDialog::tr("Al día (sigue los cambios)");
     }
@@ -223,7 +229,15 @@ void IndexDialog::updateRows()
     m_pauseButton->setEnabled(!m_service.roots().isEmpty());
     m_refreshButton->setEnabled(!m_service.roots().isEmpty());
     m_rebuildButton->setEnabled(m_service.roots().contains(selectedRoot()));
-    if (limited) {
+    if (limited && !m_service.automaticUpdates()) {
+        m_note->setText(tr("Linux limita cuántas carpetas puede vigilar cada usuario, y aquí hay más de las que "
+                           "caben. Por eso «Actualizar ahora» tiene que recorrer la unidad entera en vez de "
+                           "anotar solo lo que cambió. Para vigilarlas todas, amplía el límite en una terminal:\n"
+                           "    sudo sysctl fs.inotify.max_user_watches=1048576\n"
+                           "y, para que se conserve al reiniciar:\n"
+                           "    echo fs.inotify.max_user_watches=1048576 | sudo tee /etc/sysctl.d/60-inotify.conf\n"
+                           "Después reinicia Explorador Ultra."));
+    } else if (limited) {
         // SPEC §6.4: explicar el límite de inotify y cómo ampliarlo.
         m_note->setText(tr("Linux limita cuántas carpetas puede vigilar cada usuario, y aquí hay más de las que "
                            "caben: las que no se vigilan se repasan cada 30 minutos, o al pulsar «Actualizar "

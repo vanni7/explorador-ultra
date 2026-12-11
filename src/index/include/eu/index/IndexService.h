@@ -44,6 +44,12 @@ struct RootStatus
     /// entradas tiene según su tabla de archivos (MFT), para el avance. 0 si
     /// no se sabe.
     qint64 expectedEntries = 0;
+    /// El índice se pone al día solo durante la sesión (ver
+    /// IndexService::setAutomaticUpdates).
+    bool automatic = true;
+    /// Con la puesta al día a mano: llegaron avisos de cambios que todavía
+    /// no se han anotado.
+    bool pendingChanges = false;
 };
 
 /// Mantiene los índices de las carpetas elegidas: los construye en segundo
@@ -90,6 +96,18 @@ public:
     /// Borra lo anotado y empieza de cero.
     void rebuild(const QString &root);
 
+    /// Si el índice se pone al día solo mientras la aplicación está abierta
+    /// (con los avisos del sistema y el repaso periódico). De fábrica, sí.
+    /// Si no, solo se pone al día al añadir la carpeta (al arrancar) y cuando
+    /// se pide con updateNow() o refresh(): los avisos se apuntan, sin tocar
+    /// el disco, para que esa puesta al día sea corta. Así una copia grande
+    /// no despierta recorridos de otras unidades.
+    void setAutomaticUpdates(bool automatic);
+    bool automaticUpdates() const { return m_automatic; }
+    /// Pone al día todos los índices ahora: lo apuntado por los avisos o, si
+    /// el sistema no vigila la carpeta entera, un recorrido completo.
+    void updateNow();
+
     /// Cada cuánto se vuelve a recorrer una carpeta que el sistema no vigila
     /// entera (límite de inotify, o sistema sin vigilancia). 30 minutos.
     void setReviewIntervalMs(int milliseconds) { m_reviewTimer.setInterval(milliseconds); }
@@ -133,6 +151,7 @@ private:
     QTimer m_startTimer;   ///< Junta los avisos seguidos antes de lanzar el trabajo.
     QTimer m_reviewTimer;  ///< Repaso periódico de lo que el sistema no vigila.
     bool m_paused = false;
+    bool m_automatic = true;  ///< Ver setAutomaticUpdates().
     bool m_running = false;   ///< Hay una tarea en marcha (solo una a la vez).
     quint64 m_generation = 0;
 };

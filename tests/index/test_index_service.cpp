@@ -291,6 +291,74 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!find(*service.indexFor(root), QStringLiteral("dos")).isEmpty(), 20000);
     }
 
+    void withManualUpdatesChangesWaitUntilAsked()
+    {
+        // Lo que pidió el dueño: el índice solo se pone al día al abrir la
+        // aplicación o cuando se pide; una copia no despierta recorridos.
+        QTemporaryDir tree;
+        QTemporaryDir otherTree;
+        QTemporaryDir data;
+        const QString root = QDir::cleanPath(tree.path());
+        const QString other = QDir::cleanPath(otherTree.path());
+        writeFile(root + QStringLiteral("/a/uno.txt"));
+        writeFile(other + QStringLiteral("/b/otro.txt"));
+        IndexService service(m_scheduler, data.path());
+        service.setChangeJournal(nullptr);
+        service.setAutomaticUpdates(false);
+        service.setReviewIntervalMs(200);   // aunque toque el repaso, no se hace
+        QVERIFY(!service.automaticUpdates());
+        // Al añadirlas (al abrir la aplicación) sí se recorren.
+        service.addRoot(root);
+        service.addRoot(other);
+        QVERIFY(waitReady(service, root));
+        QVERIFY(waitReady(service, other));
+        QVERIFY(!service.statusOf(root)->automatic);
+        QVERIFY(!service.statusOf(root)->pendingChanges);
+        const qint64 otherUpdated = service.statusOf(other)->info.updatedMs;
+        const auto index = service.indexFor(root);
+        QVERIFY(index.has_value());
+
+        // Un cambio no despierta nada: ni en su unidad ni en las demás.
+        writeFile(root + QStringLiteral("/a/nuevo.txt"));
+        QTest::qWait(2000);
+        QVERIFY(!service.isBusy());
+        QVERIFY(find(*index, QStringLiteral("nuevo")).isEmpty());
+        QCOMPARE(service.statusOf(root)->state, RootStatus::State::Ready);
+        QCOMPARE(service.statusOf(other)->info.updatedMs, otherUpdated);
+        const bool watching = service.statusOf(root)->watching;
+        if (watching) {
+            QVERIFY(service.statusOf(root)->pendingChanges);   // pero queda apuntado
+            QVERIFY(!service.statusOf(other)->pendingChanges);
+        }
+        // Reanudar tras una pausa tampoco lo anota.
+        service.setPaused(true);
+        service.setPaused(false);
+        QTest::qWait(1200);
+        QVERIFY(find(*index, QStringLiteral("nuevo")).isEmpty());
+
+        // Al pedirlo, se pone al día.
+        service.updateNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!find(*index, QStringLiteral("nuevo")).isEmpty(), 20000);
+        QVERIFY(waitReady(service, root));
+        QVERIFY(!service.statusOf(root)->pendingChanges);
+
+        // «Actualizar ahora» de la ventana del índice (refresh) también.
+        writeFile(root + QStringLiteral("/a/otro-mas.txt"));
+        QTest::qWait(700);
+        service.refresh(root);
+        QTRY_VERIFY_WITH_TIMEOUT(!find(*index, QStringLiteral("otro-mas")).isEmpty(), 20000);
+        QVERIFY(waitReady(service, root));
+        QVERIFY(!service.statusOf(root)->pendingChanges);
+
+        // Volver a la puesta al día automática anota lo que estuviera apuntado.
+        writeFile(root + QStringLiteral("/a/tercero.txt"));
+        QTest::qWait(700);
+        service.setAutomaticUpdates(true);
+        if (watching) {
+            QTRY_VERIFY_WITH_TIMEOUT(!find(*index, QStringLiteral("tercero")).isEmpty(), 20000);
+        }
+    }
+
     void anUnmountedRootKeepsItsIndex()
     {
         QTemporaryDir tree;

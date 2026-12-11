@@ -66,11 +66,19 @@ struct IndexService::Root
     /// Hay que ponerlo al día con el diario de cambios (al arrancar, o si se
     /// perdieron avisos); si el diario no sirve, se recorre entero.
     bool catchUpPending = false;
+    // Con la puesta al día a mano (setAutomaticUpdates(false)), lo que habría
+    // que hacer se apunta aquí y espera a updateNow().
+    bool deferredWhole = false;    ///< Se perdieron avisos: recorrerlo entero.
+    bool deferredCatchUp = false;  ///< Se perdieron avisos: preguntar al diario.
+    bool flushRequested = false;   ///< Se pidió anotar ya las carpetas de `dirty`.
     QString volume;             ///< Unidad con diario de cambios ("C:"), o vacío.
     JournalPosition previousStart;  ///< Dónde estaba el diario al empezar la tarea anterior.
     bool running = false;
     tasks::TaskHandle task;
     quint64 generation = 0;
+
+    /// Hay cambios avisados que esperan a que se pida la puesta al día.
+    bool hasDeferredChanges() const { return deferredWhole || deferredCatchUp || !dirty.isEmpty(); }
 };
 
 IndexService::IndexService(tasks::Scheduler &scheduler, QString dataDirectory, QObject *parent)
@@ -83,6 +91,7 @@ IndexService::IndexService(tasks::Scheduler &scheduler, QString dataDirectory, Q
     connect(&m_startTimer, &QTimer::timeout, this, &IndexService::startNext);
 
     // Donde el sistema no avisa de todo, el índice se repasa entero cada rato.
+    // (Solo con la puesta al día automática: ver setAutomaticUpdates.)
     m_reviewTimer.setInterval(30 * 60 * 1000);
     connect(&m_reviewTimer, &QTimer::timeout, this, [this] {
         for (auto &[path, root] : m_roots) {
@@ -146,6 +155,8 @@ QList<RootStatus> IndexService::status() const
         status.watching = root->watcher && root->watcher->isActive();
         status.watchLimited = root->watcher && root->watcher->isLimited();
         status.watchedFolders = root->watcher ? root->watcher->watchedFolders() : 0;
+        status.automatic = m_automatic;
+        status.pendingChanges = !m_automatic && !root->flushRequested && root->hasDeferredChanges();
         all.append(status);
     }
     for (auto failure = m_failures.constBegin(); failure != m_failures.constEnd(); ++failure) {
@@ -204,10 +215,39 @@ void IndexService::addRoot(const QString &path)
         if (isIgnored(folder)) {
             return;   // lo escribe la propia aplicación (ver setIgnoredFolders)
         }
+        if (!m_automatic) {
+            // Solo se apunta: el disco no se toca hasta que se pida. Con
+            // demasiadas carpetas apuntadas se recorrerá entero, y ya no
+            // hace falta guardarlas una a una.
+            const bool had = raw->hasDeferredChanges();
+            if (!raw->deferredWhole) {
+                raw->dirty.insert(folder);
+                if (raw->dirty.size() > maxChangedFolders) {
+                    raw->dirty.clear();
+                    raw->deferredWhole = true;
+                }
+            }
+            if (!had) {
+                emit changed();   // el estado pasa a "con cambios sin anotar"
+            }
+            return;
+        }
         raw->dirty.insert(folder);
         schedule();
     });
     connect(root->watcher.get(), &TreeWatcher::overflowed, this, [this, raw] {
+        if (!m_automatic) {
+            const bool had = raw->hasDeferredChanges();
+            if (raw->volume.isEmpty()) {
+                raw->deferredWhole = true;
+            } else {
+                raw->deferredCatchUp = true;
+            }
+            if (!had) {
+                emit changed();
+            }
+            return;
+        }
         // Se perdieron avisos: el diario sabe cuáles (si lo hay); si no, se recorre.
         if (raw->volume.isEmpty()) {
             raw->wholePending = true;
@@ -265,6 +305,39 @@ void IndexService::refresh(const QString &path)
     schedule();
 }
 
+void IndexService::setAutomaticUpdates(bool automatic)
+{
+    if (m_automatic == automatic) {
+        return;
+    }
+    m_automatic = automatic;
+    if (automatic) {
+        m_reviewTimer.start();
+        updateNow();   // lo que quedó apuntado se anota ya
+    } else {
+        m_reviewTimer.stop();
+    }
+    emit changed();
+}
+
+void IndexService::updateNow()
+{
+    for (auto &[path, root] : m_roots) {
+        if (root->deferredWhole || !root->watcher->isActive() || root->watcher->isLimited()) {
+            // Sin vigilancia de todo el árbol no se sabe qué cambió.
+            root->wholePending = true;
+        } else if (root->deferredCatchUp) {
+            root->catchUpPending = true;
+        } else if (!root->dirty.isEmpty()) {
+            root->flushRequested = true;
+        }
+        root->deferredWhole = false;
+        root->deferredCatchUp = false;
+    }
+    emit changed();
+    schedule();
+}
+
 void IndexService::rebuild(const QString &path)
 {
     const QString clean = QDir::cleanPath(path);
@@ -291,7 +364,12 @@ void IndexService::setPaused(bool paused)
 bool IndexService::isBusy() const
 {
     for (const auto &[path, root] : m_roots) {
-        if (root->running || root->wholePending || root->catchUpPending || !root->dirty.isEmpty()) {
+        if (root->running || root->wholePending || root->catchUpPending) {
+            return true;
+        }
+        // Con la puesta al día a mano, lo apuntado no es trabajo pendiente
+        // hasta que se pide.
+        if (!root->dirty.isEmpty() && (m_automatic || root->flushRequested)) {
             return true;
         }
     }
@@ -332,7 +410,7 @@ void IndexService::startNext()
             next = root.get();
             break;
         }
-        if (next == nullptr && !root->dirty.isEmpty()) {
+        if (next == nullptr && !root->dirty.isEmpty() && (m_automatic || root->flushRequested)) {
             next = root.get();
         }
     }
@@ -353,6 +431,12 @@ void IndexService::startTask(Root &root)
     root.dirty.clear();
     root.wholePending = false;
     root.catchUpPending = false;
+    root.flushRequested = false;
+    if (whole || catchUp) {
+        // Un recorrido, o el diario, cubren también lo que estaba apuntado.
+        root.deferredWhole = false;
+        root.deferredCatchUp = false;
+    }
     root.running = true;
     m_running = true;
     if (whole || catchUp) {

@@ -161,6 +161,15 @@ void ContentIndexService::rebuild(const QString &path)
     addRoot(clean);
 }
 
+void ContentIndexService::setAutomaticUpdates(bool automatic)
+{
+    if (automatic) {
+        m_reviewTimer.start();
+    } else {
+        m_reviewTimer.stop();
+    }
+}
+
 void ContentIndexService::setPaused(bool paused)
 {
     if (m_paused == paused) {

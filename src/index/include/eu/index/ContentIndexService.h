@@ -61,6 +61,10 @@ public:
     void rebuild(const QString &root);
 
     void setReviewIntervalMs(int milliseconds) { m_reviewTimer.setInterval(milliseconds); }
+    /// Si se repasan solas cada rato. De fábrica, sí. Si no, solo al añadir
+    /// la carpeta (al arrancar) y cuando se pide con refresh().
+    void setAutomaticUpdates(bool automatic);
+    bool automaticUpdates() const { return m_reviewTimer.isActive(); }
     void setPaused(bool paused);
     bool isPaused() const { return m_paused; }
     bool isBusy() const;

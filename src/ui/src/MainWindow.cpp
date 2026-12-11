@@ -221,12 +221,17 @@ MainWindow::MainWindow(tasks::Scheduler &scheduler, std::shared_ptr<journal::Jou
     // escritura del índice volvería a despertarlo.
     m_indexService->setIgnoredFolders({QStandardPaths::writableLocation(QStandardPaths::AppDataLocation),
                                        QStandardPaths::writableLocation(QStandardPaths::CacheLocation)});
+    // Los índices solo se ponen al día al abrir la aplicación o cuando se pide
+    // en el menú (Ver → Actualizar los índices ahora): mover o copiar archivos
+    // no despierta recorridos de otras unidades (ADR-0014).
+    m_indexService->setAutomaticUpdates(false);
     // Índices de contenido (SPEC §6.5): el texto de los documentos de las
     // carpetas elegidas, sacado en el proceso auxiliar.
     m_contentIndexService = new index::ContentIndexService(
         m_scheduler, QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/indice"),
         this);
     m_contentIndexService->setExcludedNames({trash::trashFolderName()});
+    m_contentIndexService->setAutomaticUpdates(false);
     m_contentIndexService->setTextProvider([](const QString &path, const tasks::CancelToken &cancel) {
         return thumbs::extractTextIsolated(path, cancel);
     });
@@ -469,6 +474,10 @@ void MainWindow::createActions()
     m_indexAction = new QAction(tr("Índice de búsqueda…"), this);
     m_indexAction->setToolTip(tr("Elegir qué unidades se indexan para buscar en ellas al instante"));
     connect(m_indexAction, &QAction::triggered, this, &MainWindow::showIndexDialog);
+    m_updateIndexAction = new QAction(tr("Actualizar los índices ahora"), this);
+    m_updateIndexAction->setToolTip(tr("Pone al día los índices de búsqueda con lo que cambió desde que se abrió "
+                                       "la aplicación. Si no se pide, solo se actualizan al abrirla"));
+    connect(m_updateIndexAction, &QAction::triggered, this, &MainWindow::updateIndexesNow);
     m_contentIndexAction = new QAction(tr("Índice de contenido…"), this);
     m_contentIndexAction->setToolTip(tr("Elegir carpetas de documentos cuyo texto se guarda para buscar dentro "
                                         "de ellos al instante"));
@@ -599,6 +608,7 @@ void MainWindow::createActions()
     viewMenu->addAction(m_searchAction);
     viewMenu->addAction(m_indexAction);
     viewMenu->addAction(m_contentIndexAction);
+    viewMenu->addAction(m_updateIndexAction);
     viewMenu->addSeparator();
     viewMenu->addAction(m_showHiddenAction);
     viewMenu->addAction(m_binaryUnitsAction);
@@ -2894,6 +2904,7 @@ void MainWindow::buildSearchOptions()
     menu->addSeparator();
     menu->addAction(m_indexAction);
     menu->addAction(m_contentIndexAction);
+    menu->addAction(m_updateIndexAction);
     m_searchCaseAction->setCheckable(true);
     connect(m_searchCaseAction, &QAction::toggled, this, &MainWindow::updateSearchHints);
     menu->setToolTipsVisible(true);
@@ -3007,6 +3018,20 @@ void MainWindow::showIndexDialog()
     dialog.exec();
     // Quien abre esta ventana ya ha decidido: el asistente no hace falta.
     QSettings().setValue(QStringLiteral("index/asked"), true);
+}
+
+void MainWindow::updateIndexesNow()
+{
+    const QStringList contentRoots = m_contentIndexService->roots();
+    if (m_indexService->roots().isEmpty() && contentRoots.isEmpty()) {
+        statusBar()->showMessage(tr("No hay ningún índice que actualizar (Ver → Índice de búsqueda…)"), 6000);
+        return;
+    }
+    m_indexService->updateNow();
+    for (const QString &root : contentRoots) {
+        m_contentIndexService->refresh(root);
+    }
+    statusBar()->showMessage(tr("Actualizando los índices en segundo plano…"), 4000);
 }
 
 void MainWindow::updateIndexLabel()
