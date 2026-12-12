@@ -4,6 +4,7 @@
 #include "eu/ui/Locations.h"
 
 #include "eu/archive/Archive.h"
+#include "eu/ui/ArchivePassword.h"
 #include "eu/core/SizeFormat.h"
 #include "eu/core/Version.h"
 #include "eu/ui/BrowserPane.h"
@@ -1312,6 +1313,9 @@ quint64 MainWindow::startExtraction(const QString &archivePath, const QStringLis
     }
     const quint64 id = m_actions->extract(archivePath, innerPaths, innerFolder, folder, newFolder);
     m_requestedCounts.insert(id, 1);
+    if (id != 0) {
+        m_extractRequests.insert(id, ExtractRequest{archivePath, innerPaths, innerFolder, intoNewFolder});
+    }
     if (!intoNewFolder) {
         m_extractHereIds.append(id);
     }
@@ -2172,6 +2176,30 @@ void MainWindow::onActionFinished(const ActionResult &result)
         }
         for (const QString &folder : std::as_const(changed)) {
             m_sidebar->refreshFolder(folder);
+        }
+    }
+
+    // 1b. Un comprimido con contraseña: se pide y se repite la extracción
+    //     (en una tanda, ocupando el sitio de la que falló).
+    if (result.kind == ActionKind::Extract) {
+        const ExtractRequest request = m_extractRequests.take(result.id);
+        const bool needsPassword = outcome.errors.size() == 1
+            && outcome.errors.first().code == core::ErrorCode::PasswordRequired && !request.archivePath.isEmpty();
+        if (needsPassword && askArchivePassword(this, request.archivePath)) {
+            const std::shared_ptr<ExtractBatch> batch = m_extractBatches.take(result.id);
+            m_extractHereIds.removeAll(result.id);
+            const quint64 retry = startExtraction(request.archivePath, request.innerPaths, request.innerFolder,
+                                                  request.intoNewFolder);
+            if (batch) {
+                batch->pending.remove(result.id);
+                if (retry != 0) {
+                    batch->pending.insert(retry);
+                    m_extractBatches.insert(retry, batch);
+                }
+            }
+            if (retry != 0) {
+                return;
+            }
         }
     }
 

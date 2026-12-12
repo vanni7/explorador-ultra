@@ -3,6 +3,7 @@
 
 #include "eu/ui/MillerView.h"
 #include "eu/archive/Archive.h"
+#include "eu/ui/ArchivePassword.h"
 #include "eu/ui/ThumbnailView.h"
 #include "eu/thumbs/Isolated.h"
 
@@ -1765,6 +1766,21 @@ void BrowserPane::onModelStateChanged(DirectoryModel::State state)
                                     .arg(m_model->lastError().message, QDir::toNativeSeparators(m_model->path())));
         m_retryButton->setVisible(true);
         m_stack->setCurrentWidget(m_messagePage);
+        // Un comprimido cifrado: se pide la contraseña y se vuelve a leer. Si
+        // se cancela, queda el mensaje y "Reintentar" la pide otra vez. Solo
+        // con el panel a la vista: una pestaña de fondo no abre cuadros.
+        if (m_model->lastError().code == core::ErrorCode::PasswordRequired && showsArchive() && isVisible()
+            && !m_askingPassword) {
+            m_askingPassword = true;
+            const QString archivePath = archivePathOf(m_model->path());
+            QTimer::singleShot(0, this, [this, archivePath] {
+                const bool given = askArchivePassword(this, archivePath);
+                m_askingPassword = false;
+                if (given && showsArchive() && archivePathOf(m_model->path()) == archivePath) {
+                    refresh();
+                }
+            });
+        }
         break;
     case DirectoryModel::State::Ready:
         // Solo se vigila una carpeta que se pudo leer.
@@ -1873,8 +1889,16 @@ void BrowserPane::openInsideArchive(const QString &location)
                                [self, archivePath, inner, location](const tasks::CancelToken &cancel) {
         // Se saca a una carpeta temporal propia y se abre con su programa.
         const core::Result<QString> extracted = archive::extractEntryToTemp(archivePath, inner, cancel);
-        QMetaObject::invokeMethod(qApp, [self, extracted, location] {
+        QMetaObject::invokeMethod(qApp, [self, extracted, location, archivePath] {
             if (!self) {
+                return;
+            }
+            // Cifrado: se pide la contraseña y se vuelve a intentar.
+            if (!extracted.ok() && extracted.error().code == core::ErrorCode::PasswordRequired
+                && askArchivePassword(self, archivePath)) {
+                if (self) {
+                    self->openInsideArchive(location);
+                }
                 return;
             }
             if (!extracted.ok() || !QDesktopServices::openUrl(QUrl::fromLocalFile(extracted.value()))) {

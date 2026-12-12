@@ -5,6 +5,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -387,6 +388,207 @@ private slots:
         QVERIFY(extractArchive(gz, box, {}, {}).ok());
         QCOMPARE(readFile(box + QStringLiteral("/registro.log")), QByteArray("línea 1\n"));
 #endif
+    }
+
+    // --- Comprimidos con contraseña -------------------------------------
+    // Los de prueba están en tests/archive/data (contraseña "clave123") y
+    // contienen hola.txt, carpeta/año ñ.txt y carpeta/sub/hondo.txt.
+
+    /// Copia el comprimido de prueba a una carpeta propia y vacía de la prueba.
+    QString fixture(const QString &name, const QString &box)
+    {
+        const QString folder = path(box);
+        QDir(folder).removeRecursively();
+        QDir().mkpath(folder + QStringLiteral("/destino"));
+        const QString copy = folder + QLatin1Char('/') + name;
+        QFile::copy(QStringLiteral(EU_ARCHIVE_TEST_DATA) + QLatin1Char('/') + name, copy);
+        clearPassword(copy);
+        return copy;
+    }
+
+    void encryptedZip_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::newRow("zipcrypto") << QStringLiteral("cifrado-zipcrypto.zip");
+        QTest::newRow("aes") << QStringLiteral("cifrado-aes.zip");
+    }
+
+    void encryptedZip()
+    {
+        QFETCH(QString, name);
+        const QString zip = fixture(name, QStringLiteral("zip-cifrado"));
+        const QString box = QFileInfo(zip).path() + QStringLiteral("/destino");
+
+        // La lista se lee sin contraseña (en un ZIP los nombres no se cifran).
+        const auto listed = listArchive(zip, {});
+        QVERIFY2(listed.ok(), listed.ok() ? "" : qPrintable(listed.error().message));
+        int encrypted = 0;
+        for (const ArchiveEntry &entry : listed.value()) {
+            encrypted += entry.encrypted ? 1 : 0;
+        }
+        QCOMPARE(encrypted, 3);
+
+        // Sin contraseña: se dice que hace falta y no se escribe nada.
+        const auto without = extractArchive(zip, box, {}, {});
+        QVERIFY(!without.ok());
+        QCOMPARE(without.error().code, core::ErrorCode::PasswordRequired);
+        QVERIFY(QDir(box).entryList(QDir::Files).isEmpty());
+
+        // Con una equivocada: lo mismo, y nada a medias.
+        setPassword(zip, QStringLiteral("otra"));
+        const auto wrong = extractArchive(zip, box, {}, {});
+        QVERIFY(!wrong.ok());
+        if (wrong.error().message.contains(QLatin1String("not supported"))) {
+            QSKIP("Esta libarchive no descifra este tipo de ZIP.");
+        }
+        QCOMPARE(wrong.error().code, core::ErrorCode::PasswordRequired);
+        QVERIFY(QDir(box).entryList(QDir::Files).isEmpty());
+
+        setPassword(zip, QStringLiteral("clave123"));
+        const auto right = extractArchive(zip, box, {}, {});
+        if (!right.ok() && right.error().message.contains(QLatin1String("not supported"))) {
+            QSKIP("Esta libarchive no descifra este tipo de ZIP.");
+        }
+        QVERIFY2(right.ok(), right.ok() ? "" : qPrintable(right.error().message));
+        QCOMPARE(right.value().files, 3);
+        QCOMPARE(readFile(box + QStringLiteral("/hola.txt")), QByteArray("hola mundo\n"));
+        QCOMPARE(readFile(box + QStringLiteral("/carpeta/año ñ.txt")), QByteArray("dentro ñandú\n"));
+        QCOMPARE(readFile(box + QStringLiteral("/carpeta/sub/hondo.txt")), QByteArray("muy hondo\n"));
+        clearPassword(zip);
+    }
+
+    void encryptedWithExternalTool_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<bool>("namesEncrypted");
+        QTest::newRow("rar-datos") << QStringLiteral("cifrado-datos.rar") << false;
+        QTest::newRow("rar-nombres") << QStringLiteral("cifrado-nombres.rar") << true;
+        QTest::newRow("7z-datos") << QStringLiteral("cifrado-datos.7z") << false;
+        QTest::newRow("7z-nombres") << QStringLiteral("cifrado-nombres.7z") << true;
+    }
+
+    void encryptedWithExternalTool()
+    {
+        QFETCH(QString, name);
+        QFETCH(bool, namesEncrypted);
+        // Hace falta el programa instalado: unrar para RAR, 7-Zip para 7z.
+        const bool isRar = name.endsWith(QLatin1String(".rar"));
+        QStringList programs{QStringLiteral("7zz"), QStringLiteral("7z")};
+        if (isRar) {
+            programs = {QStringLiteral("unrar")};
+        }
+        bool installed = false;
+        for (const QString &program : std::as_const(programs)) {
+            installed = installed || !QStandardPaths::findExecutable(program).isEmpty();
+        }
+        if (!installed) {
+            QSKIP("No está instalado el programa externo para este formato.");
+        }
+        const QString archive = fixture(name, QStringLiteral("externo-cifrado"));
+        const QString folder = QFileInfo(archive).path();
+        const QString box = folder + QStringLiteral("/destino");
+        const QStringList expected{QStringLiteral("carpeta/"), QStringLiteral("carpeta/año ñ.txt"),
+                                   QStringLiteral("carpeta/sub/"), QStringLiteral("carpeta/sub/hondo.txt"),
+                                   QStringLiteral("hola.txt")};
+
+        // Sin contraseña.
+        const auto listedWithout = listArchive(archive, {});
+        if (namesEncrypted) {
+            QVERIFY(!listedWithout.ok());
+            QCOMPARE(listedWithout.error().code, core::ErrorCode::PasswordRequired);
+        } else {
+            QVERIFY2(listedWithout.ok(), listedWithout.ok() ? "" : qPrintable(listedWithout.error().message));
+            QCOMPARE(pathsOf(listedWithout.value()), expected);
+        }
+        const auto without = extractArchive(archive, box, {}, {});
+        QVERIFY(!without.ok());
+        QCOMPARE(without.error().code, core::ErrorCode::PasswordRequired);
+        QVERIFY(everythingUnder(box).isEmpty());
+
+        // Con una equivocada: nada escrito, ni la carpeta provisional.
+        setPassword(archive, QStringLiteral("otra"));
+        const auto wrong = extractArchive(archive, box, {}, {});
+        QVERIFY(!wrong.ok());
+        QCOMPARE(wrong.error().code, core::ErrorCode::PasswordRequired);
+        QVERIFY2(everythingUnder(box).isEmpty(), qPrintable(everythingUnder(box).join(QLatin1Char(' '))));
+        if (namesEncrypted) {
+            const auto listedWrong = listArchive(archive, {});
+            QVERIFY(!listedWrong.ok());
+            QCOMPARE(listedWrong.error().code, core::ErrorCode::PasswordRequired);
+        }
+
+        // Con la buena.
+        setPassword(archive, QStringLiteral("clave123"));
+        const auto listed = listArchive(archive, {});
+        QVERIFY2(listed.ok(), listed.ok() ? "" : qPrintable(listed.error().message));
+        QCOMPARE(pathsOf(listed.value()), expected);
+        for (const ArchiveEntry &entry : listed.value()) {
+            if (entry.path == QLatin1String("hola.txt")) {
+                QCOMPARE(entry.size, qint64(11));
+                QVERIFY(entry.modifiedMs > 0);
+            }
+        }
+
+        // Lo que ya existe no se sobrescribe.
+        writeFile(box + QStringLiteral("/hola.txt"), "lo que había");
+        qint64 lastProgress = -1;
+        const auto right = extractArchive(archive, box, {}, {}, [&](qint64 bytes) { lastProgress = bytes; });
+        QVERIFY2(right.ok(), right.ok() ? "" : qPrintable(right.error().message));
+        QCOMPARE(right.value().files, 2);
+        QCOMPARE(right.value().folders, 2);
+        QCOMPARE(right.value().skipped.size(), 1);
+        QVERIFY(right.value().skipped.first().startsWith(QLatin1String("hola.txt")));
+        QVERIFY(lastProgress >= 0);
+        QCOMPARE(readFile(box + QStringLiteral("/hola.txt")), QByteArray("lo que había"));
+        QCOMPARE(readFile(box + QStringLiteral("/carpeta/año ñ.txt")), QByteArray("dentro ñandú\n"));
+        QCOMPARE(readFile(box + QStringLiteral("/carpeta/sub/hondo.txt")), QByteArray("muy hondo\n"));
+        QCOMPARE(everythingUnder(box), (QStringList{QStringLiteral("carpeta"), QStringLiteral("carpeta/año ñ.txt"),
+                                                    QStringLiteral("carpeta/sub"),
+                                                    QStringLiteral("carpeta/sub/hondo.txt"),
+                                                    QStringLiteral("hola.txt")}));
+
+        // Solo una carpeta de dentro, quitándole lo de delante.
+        const QString part = folder + QStringLiteral("/parte");
+        QVERIFY(QDir().mkpath(part));
+        ExtractOptions options;
+        options.only = QStringList{QStringLiteral("carpeta/sub")};
+        options.stripPrefix = QStringLiteral("carpeta");
+        const auto partial = extractArchive(archive, part, options, {});
+        QVERIFY2(partial.ok(), partial.ok() ? "" : qPrintable(partial.error().message));
+        QCOMPARE(everythingUnder(part), (QStringList{QStringLiteral("sub"), QStringLiteral("sub/hondo.txt")}));
+
+        // Un solo archivo, para abrirlo o previsualizarlo.
+        const auto single = extractEntryToTemp(archive, QStringLiteral("carpeta/año ñ.txt"), {});
+        QVERIFY2(single.ok(), single.ok() ? "" : qPrintable(single.error().message));
+        QCOMPARE(readFile(single.value()), QByteArray("dentro ñandú\n"));
+        QFile::remove(single.value());
+
+        // Cancelado antes de empezar: no queda nada.
+        const QString none = folder + QStringLiteral("/nada");
+        QVERIFY(QDir().mkpath(none));
+        tasks::CancelSource source;
+        source.cancel();
+        const auto cancelled = extractArchive(archive, none, {}, source.token());
+        QVERIFY(!cancelled.ok());
+        QCOMPARE(cancelled.error().code, core::ErrorCode::Cancelled);
+        QVERIFY(everythingUnder(none).isEmpty());
+        clearPassword(archive);
+    }
+
+    void encryptedWithoutExternalTool()
+    {
+        // Sin programa instalado: se explica qué hace falta, en vez del
+        // mensaje en inglés de libarchive.
+        const QString rar = fixture(QStringLiteral("cifrado-nombres.rar"), QStringLiteral("sin-programa"));
+        setExternalToolsEnabled(false);
+        const auto listed = listArchive(rar, {});
+        const auto extracted = extractArchive(rar, QFileInfo(rar).path() + QStringLiteral("/destino"), {}, {});
+        setExternalToolsEnabled(true);
+        QVERIFY(!listed.ok());
+        QCOMPARE(listed.error().code, core::ErrorCode::NotSupported);
+        QVERIFY2(listed.error().message.contains(QLatin1String("unrar")), qPrintable(listed.error().message));
+        QVERIFY(!extracted.ok());
+        QCOMPARE(extracted.error().code, core::ErrorCode::NotSupported);
     }
 };
 

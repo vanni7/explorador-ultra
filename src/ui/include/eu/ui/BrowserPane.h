@@ -257,6 +257,7 @@ private:
     /// Saca a una carpeta temporal un archivo de dentro de un comprimido y lo
     /// abre con su programa.
     void openInsideArchive(const QString &location);
+    bool m_askingPassword = false;   ///< Ya hay a la vista un cuadro de contraseña de este panel.
     void onModelStateChanged(DirectoryModel::State state);
     void rememberSelection();
     void restoreSelection();

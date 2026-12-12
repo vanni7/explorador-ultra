@@ -18,6 +18,7 @@
 #include "eu/ui/SearchResultsModel.h"
 #include "eu/ui/IndexDialog.h"
 #include "eu/archive/Archive.h"
+#include "eu/ui/ArchivePassword.h"
 #include "eu/ui/InlinePlayer.h"
 #include "eu/ui/MediaPreview.h"
 #include "../support/TestMedia.h"
@@ -3115,6 +3116,63 @@ private slots:
             QVERIFY(sidebar->removeFavorite(alfa));
         }
         QVERIFY(!QSettings().contains(Sidebar::favoritesSettingsKey()));
+    }
+
+    void encryptedArchivesAskForTheirPassword()
+    {
+        if (!eu::archive::isAvailable()) {
+            QSKIP("Compilado sin libarchive.");
+        }
+        QTemporaryDir data;
+        QTemporaryDir directory;
+        const QString root = QDir::cleanPath(directory.path());
+        const QString samples = QStringLiteral(EU_ARCHIVE_TEST_DATA);
+        const QString zip = root + QStringLiteral("/cifrado.zip");
+        const QString rar = root + QStringLiteral("/secreto.rar");
+        QVERIFY(QFile::copy(samples + QStringLiteral("/cifrado-zipcrypto.zip"), zip));
+        QVERIFY(QFile::copy(samples + QStringLiteral("/cifrado-nombres.rar"), rar));
+
+        // En vez del cuadro: la primera vez una equivocada, después la buena.
+        QStringList asked;
+        QList<bool> afterWrong;
+        setArchivePasswordAsker([&](const QString &archivePath, bool wrong) {
+            asked.append(archivePath);
+            afterWrong.append(wrong);
+            return wrong ? QStringLiteral("clave123") : QStringLiteral("otra");
+        });
+        const auto restore = qScopeGuard([] { setArchivePasswordAsker({}); });
+
+        MainWindow window(m_scheduler, openJournal(data));
+        BrowserPane *pane = window.openTab(root);
+        QVERIFY(waitReady(pane));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        // Extraer en una carpeta nueva: pide, falla, vuelve a pedir y extrae.
+        window.extractArchive(zip, {}, QString(), true);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(root + QStringLiteral("/cifrado/carpeta/sub/hondo.txt")).isFile(), 20000);
+        QVERIFY(waitIdle(window));
+        QCOMPARE(asked, (QStringList{zip, zip}));
+        QCOMPARE(afterWrong, (QList<bool>{false, true}));
+        // Una sola carpeta: las de los intentos fallidos no se quedan.
+        QCOMPARE(QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot), QStringList{QStringLiteral("cifrado")});
+        QCOMPARE(eu::archive::passwordFor(zip), QStringLiteral("clave123"));
+
+        // Entrar en un RAR con los nombres cifrados: pide la contraseña y lo muestra.
+        if (QStandardPaths::findExecutable(QStringLiteral("unrar")).isEmpty()) {
+            QSKIP("Sin unrar instalado no se prueba el RAR.");
+        }
+        asked.clear();
+        afterWrong.clear();
+        emit pane->view()->activated(pane->model()->index(pane->model()->rowOfName(QStringLiteral("secreto.rar")), 0));
+        QVERIFY(pane->showsArchive());
+        QTRY_COMPARE_WITH_TIMEOUT(pane->model()->state(), DirectoryModel::State::Ready, 20000);
+        QCOMPARE(asked, (QStringList{rar, rar}));
+        QCOMPARE(pane->model()->rowCount(), 2);
+        QVERIFY(pane->model()->rowOfName(QStringLiteral("carpeta")) >= 0);
+        QVERIFY(pane->model()->rowOfName(QStringLiteral("hola.txt")) >= 0);
+        eu::archive::clearPassword(zip);
+        eu::archive::clearPassword(rar);
     }
 
     void severalArchivesAreExtractedAtOnce()

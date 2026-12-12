@@ -1,6 +1,8 @@
 // Explorador Ultra — SPDX-License-Identifier: GPL-3.0-or-later
 #include "eu/archive/Archive.h"
 
+#include "ExternalTool.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QStandardPaths>
@@ -19,6 +21,7 @@
 #endif
 
 #include <memory>
+#include <mutex>
 
 namespace eu::archive {
 
@@ -52,6 +55,57 @@ bool isSingleFileCompression(const QString &lowerName)
 }
 
 } // namespace
+
+namespace {
+
+/// Las contraseñas dadas en esta sesión, por ruta del comprimido. Solo en
+/// memoria: nunca se escriben en disco.
+struct PasswordStore
+{
+    std::mutex mutex;
+    QHash<QString, QString> byPath;
+};
+
+PasswordStore &passwordStore()
+{
+    static PasswordStore store;
+    return store;
+}
+
+QString passwordKey(const QString &archivePath)
+{
+    return QDir::cleanPath(QFileInfo(archivePath).absoluteFilePath());
+}
+
+} // namespace
+
+void setPassword(const QString &archivePath, const QString &password)
+{
+    PasswordStore &store = passwordStore();
+    const std::lock_guard<std::mutex> lock(store.mutex);
+    if (password.isEmpty()) {
+        store.byPath.remove(passwordKey(archivePath));
+    } else {
+        store.byPath.insert(passwordKey(archivePath), password);
+    }
+}
+
+QString passwordFor(const QString &archivePath)
+{
+    PasswordStore &store = passwordStore();
+    const std::lock_guard<std::mutex> lock(store.mutex);
+    return store.byPath.value(passwordKey(archivePath));
+}
+
+void clearPassword(const QString &archivePath)
+{
+    setPassword(archivePath, QString());
+}
+
+void setExternalToolsEnabled(bool enabled)
+{
+    detail::setToolsEnabled(enabled);
+}
 
 bool isArchiveName(const QString &fileName)
 {
@@ -204,6 +258,12 @@ ReadHandle openForReading(const QString &archivePath, core::Error *error)
     if (isSingleFileCompression(archivePath.toLower())) {
         archive_read_support_format_raw(handle.get());
     }
+    // Con la contraseña guardada, libarchive descifra los ZIP (los RAR y 7z
+    // cifrados no: esos van por un programa externo).
+    const QString password = passwordFor(archivePath);
+    if (!password.isEmpty()) {
+        archive_read_add_passphrase(handle.get(), password.toUtf8().constData());
+    }
 #ifdef Q_OS_WIN
     const int opened = archive_read_open_filename_w(handle.get(),
                                                     reinterpret_cast<const wchar_t *>(archivePath.utf16()), 64 * 1024);
@@ -270,27 +330,22 @@ qint64 modifiedMsOf(struct archive_entry *entry)
         : 0;
 }
 
-/// `path` está dentro de `root` (o es `root`), comparando rutas ya limpias.
-bool isInside(const QString &path, const QString &root)
+using detail::isInside;
+using detail::passesThroughLink;
+
+core::Error passwordNeeded(const QString &archivePath)
 {
-    const QString cleanPath = QDir::cleanPath(path);
-    const QString cleanRoot = QDir::cleanPath(root);
-    return cleanPath == cleanRoot || cleanPath.startsWith(cleanRoot + QLatin1Char('/'));
+    const bool hadPassword = !passwordFor(archivePath).isEmpty();
+    return core::Error{core::ErrorCode::PasswordRequired,
+                       hadPassword ? tr("La contraseña no es correcta") : tr("Este comprimido está protegido con contraseña"),
+                       archivePath, 0};
 }
 
-/// Alguna carpeta entre `root` y `path` es un enlace: escribir a través de
-/// ella podría acabar fuera del destino.
-bool passesThroughLink(const QString &path, const QString &root)
+/// El mensaje de libarchive habla de cifrado ("RAR encryption support
+/// unavailable.", "Encrypted file is unsupported"…).
+bool mentionsEncryption(const core::Error &error)
 {
-    QString current = QFileInfo(path).path();
-    const QString cleanRoot = QDir::cleanPath(root);
-    while (current.size() > cleanRoot.size()) {
-        if (QFileInfo(current).isSymLink()) {
-            return true;
-        }
-        current = QFileInfo(current).path();
-    }
-    return false;
+    return error.message.contains(QLatin1String("ncrypt")) || error.message.contains(QLatin1String("assphrase"));
 }
 
 } // namespace
@@ -300,8 +355,10 @@ bool isAvailable()
     return true;
 }
 
-core::Result<QList<ArchiveEntry>> listArchive(const QString &archivePath, const tasks::CancelToken &cancel,
-                                              const Limits &limits)
+namespace {
+
+core::Result<QList<ArchiveEntry>> listWithLibarchive(const QString &archivePath, const tasks::CancelToken &cancel,
+                                                     const Limits &limits)
 {
     core::Error error;
     ReadHandle handle = openForReading(archivePath, &error);
@@ -362,6 +419,36 @@ core::Result<QList<ArchiveEntry>> listArchive(const QString &archivePath, const 
     return entries;
 }
 
+} // namespace
+
+core::Result<QList<ArchiveEntry>> listArchive(const QString &archivePath, const tasks::CancelToken &cancel,
+                                              const Limits &limits)
+{
+    core::Result<QList<ArchiveEntry>> listed = listWithLibarchive(archivePath, cancel, limits);
+    if (listed.ok() || listed.error().code == core::ErrorCode::Cancelled) {
+        return listed;
+    }
+    // Un RAR o 7z que libarchive no sabe leer: casi siempre porque hasta los
+    // nombres están cifrados. Se le pide la lista al programa externo.
+    const detail::ToolFormat format = detail::toolFormatOf(archivePath);
+    if (format == detail::ToolFormat::None) {
+        return listed;
+    }
+    if (!detail::toolAvailable(format)) {
+        if (mentionsEncryption(listed.error())) {
+            return detail::toolMissingError(format, archivePath);
+        }
+        return listed;
+    }
+    core::Result<QList<ArchiveEntry>> byTool =
+        detail::listWithTool(archivePath, format, passwordFor(archivePath), cancel, limits);
+    if (!byTool.ok() && byTool.error().code != core::ErrorCode::PasswordRequired
+        && byTool.error().code != core::ErrorCode::Cancelled && !mentionsEncryption(listed.error())) {
+        return listed;   // tampoco pudo: se explica con el primer error
+    }
+    return byTool;
+}
+
 core::Result<ExtractResult> extractArchive(const QString &archivePath, const QString &destination,
                                            const ExtractOptions &options, const tasks::CancelToken &cancel,
                                            const ProgressCallback &progress)
@@ -369,6 +456,30 @@ core::Result<ExtractResult> extractArchive(const QString &archivePath, const QSt
     const QString root = QDir::cleanPath(QFileInfo(destination).absoluteFilePath());
     if (!QFileInfo(root).isDir()) {
         return core::Error{core::ErrorCode::NotFound, tr("La carpeta de destino no existe"), root, 0};
+    }
+    // Un RAR o 7z cifrado (o que libarchive no sabe leer) se extrae con el
+    // programa externo. Se decide antes de escribir nada, mirando la lista.
+    const detail::ToolFormat toolFormat = detail::toolFormatOf(archivePath);
+    if (toolFormat != detail::ToolFormat::None) {
+        const core::Result<QList<ArchiveEntry>> listed = listWithLibarchive(archivePath, cancel, options.limits);
+        bool needsTool = false;
+        if (!listed.ok()) {
+            if (listed.error().code == core::ErrorCode::Cancelled) {
+                return listed.error();
+            }
+            needsTool = detail::toolAvailable(toolFormat) || mentionsEncryption(listed.error());
+        } else {
+            for (const ArchiveEntry &entry : listed.value()) {
+                needsTool = needsTool || entry.encrypted;
+            }
+        }
+        if (needsTool) {
+            if (!detail::toolAvailable(toolFormat)) {
+                return detail::toolMissingError(toolFormat, archivePath);
+            }
+            return detail::extractWithTool(archivePath, toolFormat, root, options, passwordFor(archivePath), cancel,
+                                           progress);
+        }
     }
     core::Error error;
     ReadHandle reader = openForReading(archivePath, &error);
@@ -440,9 +551,10 @@ core::Result<ExtractResult> extractArchive(const QString &archivePath, const QSt
             skip(raw, tr("su ruta sale de la carpeta de destino"));
             continue;
         }
-        if (archive_entry_is_encrypted(entry)) {
-            skip(raw, tr("está cifrado (necesita contraseña)"));
-            continue;
+        // Cifrado (ZIP): sin contraseña no se sigue; quien llama la pide y repite.
+        const bool encrypted = archive_entry_is_encrypted(entry) != 0;
+        if (encrypted && passwordFor(archivePath).isEmpty()) {
+            return passwordNeeded(archivePath);
         }
         // Un enlace duro apunta a otra entrada ya extraída: tiene que ser una
         // ruta segura (y entonces cuenta como archivo).
@@ -514,7 +626,12 @@ core::Result<ExtractResult> extractArchive(const QString &archivePath, const QSt
                     break;
                 }
                 if (read < ARCHIVE_WARN) {
+                    // En una entrada cifrada, no poder leer es casi siempre
+                    // la contraseña (o que esta compilación no descifra AES).
                     stop = archiveError(reader.get(), archivePath);
+                    if (encrypted && !stop.message.contains(QLatin1String("not supported"))) {
+                        stop = passwordNeeded(archivePath);
+                    }
                     failed = true;
                     break;
                 }

@@ -91,6 +91,8 @@ if(EU_PACKAGE_DEB)
     # Las bibliotecas del sistema que hacen falta (libarchive, FFmpeg…) las
     # calcula dpkg-shlibdeps; las de Qt van dentro del paquete.
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    # Para los RAR y 7z con contraseña (ADR-0015); sin ellos todo lo demás funciona.
+    set(CPACK_DEBIAN_PACKAGE_SUGGESTS "unrar, 7zip")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS
         "${CMAKE_INSTALL_LIBDIR}" "plugins/platforms" "plugins/imageformats")
     # Para el escritorio: el acceso, los iconos y la orden en el PATH.

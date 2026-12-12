@@ -28,6 +28,7 @@ enum class ErrorCode {
     Corrupted,         ///< Datos dañados (base de datos, archivo comprimido…).
     IoError,           ///< Error de lectura o escritura sin clasificar.
     Crashed,           ///< Un proceso auxiliar se cerró de golpe (por el archivo o por su entorno).
+    PasswordRequired,  ///< Comprimido cifrado: falta la contraseña o la que se dio no es correcta.
     Unknown,
 };
 

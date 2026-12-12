@@ -623,13 +623,17 @@ quint64 FileActions::extract(const QString &archivePath, const QStringList &inne
                     context.progress(progress);
                 }
             });
+        // Falta la contraseña (o no era la buena): la ventana la pedirá y
+        // repetirá. La carpeta nueva no se deja: la creó esta misma tarea y
+        // dentro solo puede haber carpetas vacías del intento fallido.
+        const bool needsPassword = !extracted.ok() && extracted.error().code == core::ErrorCode::PasswordRequired;
         if (here) {
             for (const QString &path : std::as_const(created)) {
                 if (QFileInfo::exists(path)) {
                     result.outcome.resultPaths.append(path);
                 }
             }
-        } else {
+        } else if (!(needsPassword && QDir(target).removeRecursively())) {
             result.outcome.resultPaths.append(target);
         }
         if (!extracted.ok()) {

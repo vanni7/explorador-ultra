@@ -28,6 +28,24 @@ bool isAvailable();
 /// RAR, TAR y sus variantes comprimidas, GZ, ISO…). Solo mira la extensión.
 bool isArchiveName(const QString &fileName);
 
+/// Contraseña con la que abrir un comprimido cifrado. Se guarda solo en
+/// memoria, mientras el programa esté abierto: así no hay que pasarla por cada
+/// función ni volver a pedirla al entrar en cada carpeta de dentro. Listar o
+/// extraer un comprimido cifrado sin contraseña (o con una equivocada)
+/// devuelve `ErrorCode::PasswordRequired`: quien llama la pide, la guarda
+/// aquí y repite. Se puede llamar desde cualquier hilo.
+void setPassword(const QString &archivePath, const QString &password);
+/// La contraseña guardada para ese comprimido; vacía si no hay.
+QString passwordFor(const QString &archivePath);
+/// Olvida la contraseña de ese comprimido.
+void clearPassword(const QString &archivePath);
+
+/// Los RAR y 7z cifrados no los descifra libarchive: se extraen con un
+/// programa aparte ya instalado (`unrar`, o `7z`/`7zz` de 7-Zip). El código de
+/// UnRAR no se puede incluir aquí: su licencia no es compatible con la GPL.
+/// Con `false` se actúa como si no hubiera ninguno instalado (para pruebas).
+void setExternalToolsEnabled(bool enabled);
+
 /// Extensión con la que se guarda cada formato (".zip", ".tar.gz"…).
 QString extensionOf(Format format);
 
@@ -40,7 +58,7 @@ struct ArchiveEntry
     bool isDirectory = false;
     bool isSymlink = false;
     QString linkTarget;       ///< Destino del enlace, tal como está en el comprimido.
-    bool encrypted = false;   ///< Cifrado: no se puede leer sin contraseña.
+    bool encrypted = false;   ///< Cifrado: no se puede leer sin contraseña (ver setPassword).
 };
 
 /// Topes contra comprimidos hechos para agotar el disco o la memoria

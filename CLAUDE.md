@@ -55,3 +55,4 @@ Fases 1 a 6 entregadas (repositorio: github.com/vanni7/explorador-ultra), con pu
 - Tras un corte de luz, si git dice «archivo de objeto … está vacío»: `find .git/objects -type f -empty -delete && git fetch origin` (lo enviado a GitHub se recupera; por eso se envía tras cada paso).
 - Las pruebas que envían a la papelera en `/tmp` usan `/tmp/.PapeleraExploradorUltra` (unidad en memoria; se vacía al reiniciar).
 - Los objetos de interfaz que lanzan tareas no deben usar `this` en el hilo de trabajo: capturar un `QPointer` y volver al hilo de interfaz con `QMetaObject::invokeMethod(qApp, ...)` (ver `Sidebar.cpp`).
+- Comprimidos con contraseña (ADR-0015): la contraseña vive en `archive::setPassword` (memoria); RAR/7z cifrados van por `unrar`/7-Zip instalados (`src/archive/src/ExternalTool.cpp`). Las pruebas de ventana contestan al cuadro con `ui::setArchivePasswordAsker`.

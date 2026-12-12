@@ -89,3 +89,6 @@ Instantáneas: `windows-recien-instalado` y `herramientas-instaladas`. El teclad
 
 ### Pendiente en el entorno
 - Autenticación de `gh` y creación del repositorio en GitHub.
+
+## Comprimidos con contraseña (11-dic)
+`unrar` 7.20 y `7zip` 26.00 instalados con apt: los usan la aplicación y las pruebas de RAR/7z cifrados. `rar` 7.20 (apt, multiverse) solo hace falta para volver a crear los RAR de `tests/archive/data` (`rar a -r -pclave123 …` y `-hpclave123` para cifrar también los nombres).

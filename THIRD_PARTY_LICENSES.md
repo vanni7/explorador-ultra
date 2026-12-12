@@ -21,3 +21,6 @@ Notas:
 - Qt se enlaza de forma dinámica y sin cambios: se puede sustituir por otra versión compatible reemplazando sus bibliotecas en la carpeta de la aplicación (requisito de la LGPL).
 - Exiv2 es GPL; como la aplicación ya es GPL-3.0-or-later, no hay conflicto.
 - El icono de la aplicación es original del proyecto (misma licencia que el código).
+
+## Programas externos que se usan si están instalados (no se distribuyen)
+Para los RAR y 7z con contraseña, Explorador Ultra ejecuta el programa `unrar` (RARLAB, licencia propia «freeware») o 7-Zip (`7zz`/`7z`, LGPL-2.1-or-later con restricción de unRAR) **si el usuario los tiene instalados**. No van dentro de ningún paquete ni se enlazan con el programa (ADR-0015).

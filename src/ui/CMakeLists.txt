@@ -2,6 +2,7 @@
 # que puede depender de Qt Widgets.
 add_library(eu_ui STATIC
     src/Appearance.cpp
+    src/ArchivePassword.cpp
     src/BrowserPane.cpp
     src/DirectoryModel.cpp
     src/EntrySort.cpp
@@ -32,6 +33,7 @@ add_library(eu_ui STATIC
     src/TypeCatalog.cpp
     src/VolumesView.cpp
     include/eu/ui/Appearance.h
+    include/eu/ui/ArchivePassword.h
     include/eu/ui/BrowserPane.h
     include/eu/ui/DirectoryModel.h
     include/eu/ui/FileActions.h

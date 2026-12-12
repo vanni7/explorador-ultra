@@ -315,6 +315,16 @@ private:
     QHash<quint64, ActionKind> m_runningKinds;
     QHash<quint64, int> m_requestedCounts;   ///< Cuántos elementos se pidieron en cada acción.
     QList<quint64> m_extractHereIds;          ///< Extracciones en la misma carpeta (sin carpeta nueva).
+    /// Lo que se pidió en cada extracción en marcha: si resulta que el
+    /// comprimido tiene contraseña, se pide y se repite tal cual.
+    struct ExtractRequest
+    {
+        QString archivePath;
+        QStringList innerPaths;
+        QString innerFolder;
+        bool intoNewFolder = false;
+    };
+    QHash<quint64, ExtractRequest> m_extractRequests;
     /// Varios comprimidos extraídos de una vez: se informa al terminar el último.
     struct ExtractBatch
     {

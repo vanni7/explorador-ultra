@@ -3,6 +3,8 @@
 # cada función responde "no disponible".
 add_library(eu_archive STATIC
     src/Archive.cpp
+    src/ExternalTool.cpp
+    src/ExternalTool.h
     include/eu/archive/Archive.h)
 add_library(eu::archive ALIAS eu_archive)
 
