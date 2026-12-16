@@ -12,6 +12,9 @@ namespace eu::index {
 
 namespace {
 
+/// Carpetas avisadas durante una puesta al día que se miran al terminarla.
+constexpr qsizetype maxFoldersAfterRun = 64;
+
 /// Propiedad del índice con hasta dónde está al día según el diario de cambios.
 QString journalProperty()
 {
@@ -71,6 +74,12 @@ struct IndexService::Root
     bool deferredWhole = false;    ///< Se perdieron avisos: recorrerlo entero.
     bool deferredCatchUp = false;  ///< Se perdieron avisos: preguntar al diario.
     bool flushRequested = false;   ///< Se pidió anotar ya las carpetas de `dirty`.
+    /// Llegaron avisos mientras se ponía al día. En Windows, el sistema avisa
+    /// con retraso de que cambió la fecha de una carpeta en la que se escribió
+    /// antes: esos avisos llegan durante el recorrido del arranque aunque ya
+    /// no haya nada nuevo. Al terminar se miran esas pocas carpetas en la misma
+    /// puesta al día, en vez de dejar «cambios sin anotar» (ADR-0014).
+    bool dirtyDuringRun = false;
     QString volume;             ///< Unidad con diario de cambios ("C:"), o vacío.
     JournalPosition previousStart;  ///< Dónde estaba el diario al empezar la tarea anterior.
     bool running = false;
@@ -220,6 +229,9 @@ void IndexService::addRoot(const QString &path)
             // demasiadas carpetas apuntadas se recorrerá entero, y ya no
             // hace falta guardarlas una a una.
             const bool had = raw->hasDeferredChanges();
+            if (raw->running) {
+                raw->dirtyDuringRun = true;
+            }
             if (!raw->deferredWhole) {
                 raw->dirty.insert(folder);
                 if (raw->dirty.size() > maxChangedFolders) {
@@ -432,6 +444,7 @@ void IndexService::startTask(Root &root)
     root.wholePending = false;
     root.catchUpPending = false;
     root.flushRequested = false;
+    root.dirtyDuringRun = false;
     if (whole || catchUp) {
         // Un recorrido, o el diario, cubren también lo que estaba apuntado.
         root.deferredWhole = false;
@@ -616,6 +629,14 @@ void IndexService::onFinished(const QString &path, quint64 generation, const cor
         root.status.state = RootStatus::State::Failed;
         root.status.error = status.error().message;
     }
+    // Lo avisado mientras trabajaba se mira ahora, si son pocas carpetas: es
+    // parte de la puesta al día que ya estaba en marcha (ver dirtyDuringRun).
+    // Volver a leer una carpeta no genera avisos, así que esto no se repite.
+    if (!m_automatic && root.dirtyDuringRun && status.ok() && !root.deferredWhole && !root.deferredCatchUp
+        && !root.dirty.isEmpty() && root.dirty.size() <= maxFoldersAfterRun) {
+        root.flushRequested = true;
+    }
+    root.dirtyDuringRun = false;
     emit changed();
     startNext();
 }

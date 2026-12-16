@@ -87,6 +87,9 @@ VBoxManage guestcontrol EU-Win11-Build run --username eu --password '<contraseñ
 ```
 Instantáneas: `windows-recien-instalado` y `herramientas-instaladas`. El teclado de la VM es de distribución estadounidense.
 
+**Sin la contraseña de `eu`** (se perdió el 17-nov) `guestcontrol` no funciona, pero la VM inicia sesión sola. Se maneja tecleando con `VBoxManage controlvm EU-Win11-Build keyboardputscancode e0 5b 13 93 e0 db` (Win+R), `keyboardputstring '<orden>'` y `keyboardputscancode 1c 9c` (Intro). Para leer resultados, una carpeta compartida con escritura solo mientras dure la sesión: `VBoxManage sharedfolder add EU-Win11-Build --name salida --hostpath <carpeta> --transient`, y la orden redirige a `\\vboxsvr\salida\…`. `tools/windows/una-prueba.cmd <prueba> [función]` compila y ejecuta solo esa prueba.
+**Ojo (16-dic):** en la VM `test_ui_directory_model` falla siempre (el modelo no pasa a «Cargando») aunque en la CI de Windows pasa y el código no cambió desde `main`: es algo del entorno de la VM, sin investigar.
+
 ### Pendiente en el entorno
 - Autenticación de `gh` y creación del repositorio en GitHub.
 
