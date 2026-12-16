@@ -308,6 +308,46 @@ private slots:
                       QString::fromUtf8("\xD0\x9F\xD0\xA0\xD0\x98\xD0\x92\xD0\x95\xD0\xA2.doc")));
     }
 
+    void accentsAreIgnoredUnlessCaseSensitive()
+    {
+        // El ejemplo del dueño: «ArChivo_accion» encuentra «Archivo_Acción.docx».
+        QVERIFY(match(QStringLiteral("ArChivo_accion"), QStringLiteral("Archivo_Acción.docx")));
+        QVERIFY(match(QStringLiteral("archivo_acción"), QStringLiteral("ARCHIVO_ACCION.DOCX")));
+        QVERIFY(match(QStringLiteral("camion"), QStringLiteral("Camión rojo.jpg")));
+        QVERIFY(match(QStringLiteral("CAMIÓN"), QStringLiteral("camion.jpg")));
+        QVERIFY(match(QStringLiteral("nandu"), QStringLiteral("Ñandú.png")));
+        QVERIFY(match(QStringLiteral("pingüino"), QStringLiteral("PINGUINO.txt")));
+        QVERIFY(match(QStringLiteral("*acci?n*.docx"), QStringLiteral("Archivo_Acción.docx")));
+        QVERIFY(match(QStringLiteral("\"informe técnico\""), QStringLiteral("Informe Tecnico final.pdf")));
+        QVERIFY(!match(QStringLiteral("accion"), QStringLiteral("Archivo_Accesorio.docx")));
+        // Nombre en NFD (como lo guarda macOS).
+        QVERIFY(match(QStringLiteral("accion"), QString::fromUtf8("Accio\xCC\x81n.txt")));
+        // Distinguiendo mayúsculas también cuentan los acentos.
+        QVERIFY(!parsed(QStringLiteral("Accion"), true).matches(file(QStringLiteral("Acción.txt"))));
+        QVERIFY(parsed(QStringLiteral("Acción"), true).matches(file(QStringLiteral("Acción.txt"))));
+        // La clave del índice.
+        QCOMPARE(foldForSearch(QStringLiteral("Archivo_Acción.DOCX")), QStringLiteral("archivo_accion.docx"));
+        QCOMPARE(foldForSearch(QStringLiteral("Ñandú")), QStringLiteral("nandu"));
+    }
+
+    void dateRangeFromTheDatesDialog()
+    {
+        // La forma que escribe el cuadro «Buscar por fechas» con «Creado o modificado».
+        const Query query = parsed(QStringLiteral("accion (modified:2026-12-01..2026-12-10 OR created:2026-12-01..2026-12-10)"));
+        const QString name = QStringLiteral("Acción.txt");
+        Item item = file(name);
+        item.modifiedMs = dateMs(2026, 12, 20);
+        item.createdMs = dateMs(2026, 12, 10, 23);
+        QVERIFY(query.matches(item));        // creado dentro, modificado fuera
+        item.createdMs = dateMs(2026, 11, 30);
+        QVERIFY(!query.matches(item));       // las dos fuera
+        item.modifiedMs = dateMs(2026, 12, 1, 0);
+        QVERIFY(query.matches(item));        // modificado el primer día
+        // Con un solo extremo.
+        QVERIFY(parsed(QStringLiteral("modified:2026-12-01..")).matches(item));
+        QVERIFY(!parsed(QStringLiteral("created:..2026-11-29")).matches(item));
+    }
+
     void namesWithColonsAreNotFilters()
     {
         // "nota:importante" no es un filtro conocido: se busca tal cual.
@@ -425,11 +465,15 @@ private slots:
         QVERIFY(parsed(QStringLiteral("acta OR size:>1MB")).nameHints().isEmpty());
         QCOMPARE(parsed(QStringLiteral("walter riso*")).nameHints(),
                  (QStringList{QStringLiteral("walter"), QStringLiteral("walter riso")}));
-        // Nada seguro: negaciones, tamaños, expresiones regulares, letras no ASCII.
+        // Sin distinguir mayúsculas, la pista va plegada (sin acentos): el
+        // índice la compara con su columna de nombres plegados.
+        QCOMPARE(parsed(QStringLiteral("Camión")).nameHints(), QStringList{QStringLiteral("camion")});
+        // Distinguiéndolas, solo pistas ASCII (SQLite pliega solo el ASCII).
+        QVERIFY(parsed(QStringLiteral("camión"), true).nameHints().isEmpty());
+        // Nada seguro: negaciones, tamaños, expresiones regulares.
         QVERIFY(parsed(QStringLiteral("-borrador")).nameHints().isEmpty());
         QVERIFY(parsed(QStringLiteral("size:>1MB")).nameHints().isEmpty());
         QVERIFY(parsed(QStringLiteral("regex:/^a/")).nameHints().isEmpty());
-        QVERIFY(parsed(QStringLiteral("camión")).nameHints().isEmpty());
         QVERIFY(parsed(QString()).nameHints().isEmpty());
     }
 

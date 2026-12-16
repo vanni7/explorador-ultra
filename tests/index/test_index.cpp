@@ -263,6 +263,27 @@ private slots:
                  (QStringList{root + QStringLiteral("/sub"), root + QStringLiteral("/sub/queda.txt")}));
     }
 
+    void accentsAreIgnoredLikeOnDisk()
+    {
+        // La pista del índice ("accion") tiene que encontrar «Acción» por la
+        // columna de nombres plegados, igual que la búsqueda en el disco.
+        QTemporaryDir directory;
+        const QString root = QDir::cleanPath(directory.path());
+        writeFile(root + QStringLiteral("/Archivo_Acción.docx"), 1);
+        writeFile(root + QStringLiteral("/sub/ARCHIVO_ACCION_2.txt"), 1);
+        writeFile(root + QString::fromUtf8("/sub/accio\xCC\x81n nfd.txt"), 1);
+        writeFile(root + QStringLiteral("/sub/otro.txt"), 1);
+        const Index index = openIndex(QStringLiteral("acentos"), root);
+        QVERIFY(index.sync(root, {}, {}).ok());
+        for (const QString &text : {QStringLiteral("ArChivo_accion"), QStringLiteral("acción"), QStringLiteral("*ACCI?N*")}) {
+            QCOMPARE(fromIndex(index, {root}, text), fromDisk({root}, text));
+        }
+        QCOMPARE(fromIndex(index, {root}, QStringLiteral("ArChivo_accion")),
+                 (QStringList{root + QStringLiteral("/Archivo_Acción.docx"),
+                              root + QStringLiteral("/sub/ARCHIVO_ACCION_2.txt")}));
+        QCOMPARE(fromIndex(index, {root}, QStringLiteral("accion")).size(), 3);
+    }
+
     void symlinkedFoldersAreNotFollowed()
     {
 #ifdef Q_OS_WIN

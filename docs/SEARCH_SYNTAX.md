@@ -21,7 +21,8 @@ El botón **Opciones**, a la derecha del buscador, decide cómo se busca. El tex
 | En todas las unidades | Recorre todas las unidades conectadas. Es lo que se hace siempre desde la lista «Unidades» |
 | En las unidades que elija… | Pregunta en cuáles |
 | El nombre / El contenido (archivos de texto) | Con «El contenido», las palabras sueltas se buscan **dentro** de los archivos; los filtros (`ext:`, `name:`, `size:`…) siguen mirando el nombre y los datos del archivo |
-| Distinguir mayúsculas y minúsculas | Desactivado de fábrica. Es la única opción que se recuerda al cerrar |
+| Distinguir mayúsculas, minúsculas y acentos | Desactivado de fábrica: `ArChivo_accion` encuentra `Archivo_Acción.docx`. Es la única opción que se recuerda al cerrar |
+| Buscar por fechas… (también el calendario dentro del buscador) | Pide un intervalo (desde, hasta o los dos, días incluidos) y si cuenta la fecha de creación, la de modificación o cualquiera de las dos. Escribe en el buscador el filtro equivalente (`modified:2026-12-01..2026-12-10`, o `(modified:… OR created:…)`), sustituyendo el que hubiera, y busca. Con el buscador vacío, busca todo lo de esas fechas. «Quitar fechas» lo borra. Recuerda las últimas fechas elegidas |
 
 **Búsqueda en contenido:** lee el texto de los archivos de texto y código (UTF-8, UTF-16 o Latin-1, hasta 20 MB), PDF, Word (DOCX), Excel (XLSX), PowerPoint (PPTX), OpenDocument (ODT, ODS, ODP) y RTF (hasta 100 MB por documento). Los PDF y documentos se leen en un proceso aparte: uno dañado no cierra la aplicación. Los resultados traen una columna «Fragmento» con la coincidencia resaltada. No lee DOC, XLS ni PPT antiguos, ni PDF escaneados (sin texto). Sin índice abre cada archivo, así que en una carpeta grande tarda (unos 0,4 s por libro en PDF); conviene acotar con `ext:` (`presupuesto ext:pdf,docx`). Con **Ver → Índice de contenido…** se guarda el texto de las carpetas que elijas y la búsqueda pasa a ser casi instantánea (48 libros: de 19 s a 25 ms). El índice nunca da resultados viejos: lo que cambió desde el último repaso se lee del disco.
 
@@ -64,7 +65,7 @@ La primera línea lo cambia ya; la segunda lo conserva al reiniciar. Cada carpet
 - **Palabra con `*` o `?`**: el patrón debe coincidir con el nombre completo. `*` vale por cero o más caracteres y `?` por exactamente uno. Para "contiene" con comodines, rodea con asteriscos: `*factura*202?*`.
 - **Varias palabras seguidas con algún comodín** (`walter riso*`, `informe final 202?.pdf`): además de leerse palabra por palabra, se prueban como un solo patrón con sus espacios, y basta con que una de las dos lecturas se cumpla. Así no hace falta escribir `walter?riso*`. Si entre las palabras hay un operador, un filtro o comillas, cada tramo se lee por separado.
 - **Texto entre comillas**: literal. Dentro de las comillas `*`, `?`, los espacios y las palabras `AND`/`OR`/`NOT` son texto corriente. Una comilla dentro se escribe `\"`.
-- **Mayúsculas y minúsculas**: no se distinguen, salvo que se active la opción «Distinguir mayúsculas y minúsculas» del botón Opciones. Los acentos sí cuentan (`camion` no encuentra `camión`).
+- **Mayúsculas, minúsculas y acentos**: no se distinguen en los nombres: `camion` encuentra `Camión` y `CAMIÓN` encuentra `camion` (también `ñ`/`n` y `ü`/`u`). Con la opción «Distinguir mayúsculas, minúsculas y acentos» del botón Opciones cuentan las dos cosas. La búsqueda **en el contenido** sí distingue los acentos.
 - **Unicode**: `é` escrita como una letra o como `e` + acento (como la guarda macOS) se consideran iguales.
 
 ## Operadores

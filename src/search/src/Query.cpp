@@ -129,18 +129,11 @@ inline char16_t foldChar(QChar character)
     return character.toCaseFolded().unicode();
 }
 
-/// El patrón se guarda ya plegado cuando no se distinguen mayúsculas, para
-/// plegar solo el nombre al comparar.
+/// El patrón se guarda ya plegado cuando no se distinguen mayúsculas (ni
+/// acentos), para plegar solo el nombre al comparar.
 QString foldPattern(const QString &pattern, Qt::CaseSensitivity sensitivity)
 {
-    if (sensitivity == Qt::CaseSensitive) {
-        return pattern;
-    }
-    QString folded = pattern;
-    for (QChar &character : folded) {
-        character = QChar(foldChar(character));
-    }
-    return folded;
+    return sensitivity == Qt::CaseSensitive ? pattern : foldForSearch(pattern);
 }
 
 inline bool sameChar(QChar patternChar, QChar nameChar, bool fold)
@@ -213,6 +206,21 @@ bool nodeUsesContent(const Query::Node &node)
     return false;
 }
 
+/// true si esta parte compara el nombre sin distinguir mayúsculas ni acentos.
+bool foldsNames(const Query::Node &node)
+{
+    if ((node.kind == Kind::Substring || node.kind == Kind::Wildcard)
+        && node.caseSensitivity == Qt::CaseInsensitive) {
+        return true;
+    }
+    for (const NodePtr &child : node.children) {
+        if (foldsNames(*child)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool isAscii(QStringView text)
 {
     for (const QChar character : text) {
@@ -227,9 +235,13 @@ bool isAscii(QStringView text)
 /// parte de la consulta. Vacío = no se puede asegurar nada.
 QStringList nameHintsOf(const Query::Node &node)
 {
+    // Sin distinguir mayúsculas, el texto ya está plegado (sin mayúsculas ni
+    // acentos) y el índice lo compara con su clave plegada: vale cualquier
+    // texto. Distinguiéndolas, solo ASCII (SQLite pliega solo el ASCII).
+    const bool folded = node.caseSensitivity == Qt::CaseInsensitive;
     switch (node.kind) {
     case Kind::Substring:
-        return (!node.text.isEmpty() && isAscii(node.text)) ? QStringList{node.text} : QStringList();
+        return (!node.text.isEmpty() && (folded || isAscii(node.text))) ? QStringList{node.text} : QStringList();
     case Kind::Wildcard: {
         // El tramo literal más largo del patrón: "fot*.jpg" contiene ".jpg".
         QString best;
@@ -239,7 +251,7 @@ QStringList nameHintsOf(const Query::Node &node)
                 best = piece;
             }
         }
-        return (!best.isEmpty() && isAscii(best)) ? QStringList{best} : QStringList();
+        return (!best.isEmpty() && (folded || isAscii(best))) ? QStringList{best} : QStringList();
     }
     case Kind::Extension:
         for (const QString &extension : node.list) {
@@ -1064,29 +1076,35 @@ bool hasExtension(QStringView name, const QString &dotExtension)
     return name.size() > dotExtension.size() && name.endsWith(dotExtension, Qt::CaseInsensitive);
 }
 
-bool evaluate(const Query::Node &node, const Item &item, QStringView name, ContentSource *content)
+/// `name` es el nombre en NFC; `folded`, el mismo nombre sin acentos (solo
+/// distinto de `name` si tiene letras fuera de ASCII). Los términos que no
+/// distinguen mayúsculas se comparan con `folded`; lo demás, con `name`.
+bool evaluate(const Query::Node &node, const Item &item, QStringView name, QStringView folded,
+              ContentSource *content)
 {
     switch (node.kind) {
     case Kind::And:
         for (const NodePtr &child : node.children) {
-            if (!evaluate(*child, item, name, content)) {
+            if (!evaluate(*child, item, name, folded, content)) {
                 return false;
             }
         }
         return true;
     case Kind::Or:
         for (const NodePtr &child : node.children) {
-            if (evaluate(*child, item, name, content)) {
+            if (evaluate(*child, item, name, folded, content)) {
                 return true;
             }
         }
         return false;
     case Kind::Not:
-        return !evaluate(*node.children.front(), item, name, content);
+        return !evaluate(*node.children.front(), item, name, folded, content);
     case Kind::Substring:
-        return containsText(node.text, name, node.caseSensitivity == Qt::CaseInsensitive);
+        return node.caseSensitivity == Qt::CaseInsensitive ? containsText(node.text, folded, true)
+                                                           : containsText(node.text, name, false);
     case Kind::Wildcard:
-        return wildcardMatch(node.text, name, node.caseSensitivity == Qt::CaseInsensitive);
+        return node.caseSensitivity == Qt::CaseInsensitive ? wildcardMatch(node.text, folded, true)
+                                                           : wildcardMatch(node.text, name, false);
     case Kind::Extension:
         for (const QString &extension : node.list) {
             if (hasExtension(name, extension)) {
@@ -1273,6 +1291,7 @@ core::Result<Query> Query::parse(const QString &text, const QueryOptions &option
         query.m_requiredContentTerms = required(*query.m_root);
     }
     query.m_nameHints = query.m_root != nullptr ? nameHintsOf(*query.m_root) : QStringList();
+    query.m_foldsNames = query.m_root != nullptr && foldsNames(*query.m_root);
     return query;
 }
 
@@ -1283,11 +1302,40 @@ bool Query::matches(const Item &item, ContentSource *content) const
     }
     // El nombre se compara en forma compuesta (NFC). Casi todos los nombres
     // ya están así con seguridad: entonces se evita copiar la cadena.
-    if (isComposedForSure(item.name)) {
-        return evaluate(*m_root, item, item.name, content);
+    const bool composedForSure = isComposedForSure(item.name);
+    const QString composed =
+        composedForSure ? QString() : item.name.toString().normalized(QString::NormalizationForm_C);
+    const QStringView name = composedForSure ? item.name : QStringView(composed);
+    // Sin acentos solo hace falta calcularlo si el nombre se sale del ASCII
+    // (lo demás lo pliega la comparación letra a letra) y la consulta compara
+    // nombres sin distinguir mayúsculas.
+    if (!m_foldsNames || isAscii(name)) {
+        return evaluate(*m_root, item, name, name, content);
     }
-    const QString composed = item.name.toString().normalized(QString::NormalizationForm_C);
-    return evaluate(*m_root, item, composed, content);
+    const QString folded = foldForSearch(name);
+    return evaluate(*m_root, item, name, folded, content);
+}
+
+QString foldForSearch(QStringView text)
+{
+    if (isAscii(text)) {
+        QString result = text.toString();
+        for (QChar &character : result) {
+            character = QChar(foldChar(character));
+        }
+        return result;
+    }
+    // Forma descompuesta: "ó" pasa a ser "o" + acento, y el acento se quita.
+    // Así también "ñ" queda en "n", como en los buscadores habituales.
+    const QString decomposed = text.toString().normalized(QString::NormalizationForm_D);
+    QString result;
+    result.reserve(decomposed.size());
+    for (const QChar character : decomposed) {
+        if (character.category() != QChar::Mark_NonSpacing) {
+            result.append(QChar(foldChar(character)));
+        }
+    }
+    return result;
 }
 
 } // namespace eu::search

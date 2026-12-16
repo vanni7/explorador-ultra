@@ -464,6 +464,7 @@ private:
     QAction *m_searchCaseAction = nullptr;
     SearchScope m_searchScope = SearchScope::Subfolders;
     QStringList m_chosenVolumes;
+    QAction *m_searchDatesAction = nullptr;
     std::function<QList<fs::Volume>()> m_searchVolumeSource;
     QStringList m_recentSearches;
     void rememberSearch(const QString &text);
@@ -471,6 +472,9 @@ private:
     void buildSearchOptions();
     void updateSearchHints();
     bool chooseSearchVolumes();
+    /// Cuadro «Fechas…»: pone en el buscador un filtro modified:/created: con
+    /// el intervalo elegido (o lo quita) y busca.
+    void chooseSearchDates();
     QList<fs::Volume> searchVolumes() const;
     QAction *m_editPathAction = nullptr;
 

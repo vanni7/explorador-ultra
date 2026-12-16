@@ -37,6 +37,10 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDateEdit>
+#include <QFormLayout>
+#include <QRegularExpression>
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QDateTime>
@@ -131,6 +135,24 @@ QIcon pinIcon()
         painter.setBrush(color);
         painter.drawEllipse(QRectF(side * 0.3, side * 0.12, side * 0.4, side * 0.4));
         painter.drawLine(QPointF(side * 0.5, side * 0.52), QPointF(side * 0.5, side * 0.9));
+    }));
+}
+
+/// Calendario: buscar por fechas.
+QIcon calendarIcon()
+{
+    return QIcon::fromTheme(QStringLiteral("x-office-calendar"), drawnIcon([](QPainter &painter, qreal side) {
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(QRectF(side * 0.15, side * 0.22, side * 0.7, side * 0.63), side * 0.06, side * 0.06);
+        painter.drawLine(QPointF(side * 0.15, side * 0.4), QPointF(side * 0.85, side * 0.4));
+        painter.drawLine(QPointF(side * 0.35, side * 0.12), QPointF(side * 0.35, side * 0.3));
+        painter.drawLine(QPointF(side * 0.65, side * 0.12), QPointF(side * 0.65, side * 0.3));
+        painter.setBrush(painter.pen().color());
+        for (const qreal x : {0.3, 0.5, 0.7}) {
+            for (const qreal y : {0.55, 0.72}) {
+                painter.drawRect(QRectF(side * (x - 0.04), side * (y - 0.04), side * 0.08, side * 0.08));
+            }
+        }
     }));
 }
 
@@ -2419,6 +2441,11 @@ void MainWindow::createToolBar()
     recent->setShortcutContext(Qt::WidgetShortcut);
     m_searchEdit->addAction(recent, QLineEdit::TrailingPosition);
     connect(recent, &QAction::triggered, this, &MainWindow::showRecentSearches);
+    // Calendario dentro del buscador: buscar por fecha sin saber la sintaxis.
+    m_searchDatesAction = new QAction(calendarIcon(), tr("Buscar por fechas…"), m_searchEdit);
+    m_searchDatesAction->setToolTip(tr("Archivos creados o modificados entre dos fechas"));
+    m_searchEdit->addAction(m_searchDatesAction, QLineEdit::TrailingPosition);
+    connect(m_searchDatesAction, &QAction::triggered, this, &MainWindow::chooseSearchDates);
     toolBar->addWidget(m_searchEdit);
     connect(m_searchEdit, &QLineEdit::returnPressed, this, &MainWindow::runSearch);
     m_searchOptionsButton = new QToolButton(toolBar);
@@ -2928,7 +2955,9 @@ void MainWindow::buildSearchOptions()
     connect(targets, &QActionGroup::triggered, this, &MainWindow::updateSearchHints);
 
     menu->addSeparator();
-    m_searchCaseAction = menu->addAction(tr("Distinguir mayúsculas y minúsculas"));
+    m_searchCaseAction = menu->addAction(tr("Distinguir mayúsculas, minúsculas y acentos"));
+    m_searchCaseAction->setToolTip(tr("Desactivado, «accion» encuentra «Acción»"));
+    menu->addAction(m_searchDatesAction);
     menu->addSeparator();
     menu->addAction(m_indexAction);
     menu->addAction(m_contentIndexAction);
@@ -3202,6 +3231,114 @@ bool MainWindow::chooseSearchVolumes()
     }
     m_chosenVolumes = chosen;
     return true;
+}
+
+namespace {
+
+/// Los filtros de fecha que haya en la consulta: los que escribe el cuadro
+/// «Fechas…» (también la forma con OR) y los escritos a mano.
+const QRegularExpression &dateFilterPattern()
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("\\(\\s*modified:\\S+\\s+OR\\s+created:[^\\s)]+\\s*\\)|(?<!\\S)(?:modified|created):\\S+"),
+        QRegularExpression::CaseInsensitiveOption);
+    return pattern;
+}
+
+} // namespace
+
+void MainWindow::chooseSearchDates()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Buscar por fechas"));
+    dialog.setMinimumWidth(420);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *intro = new QLabel(tr("Busca lo creado o modificado entre dos fechas (las dos incluidas). Se combina con lo "
+                                "que haya escrito en el buscador; si está vacío, busca todo lo de esas fechas."),
+                             &dialog);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+
+    auto *form = new QFormLayout();
+    auto *field = new QComboBox(&dialog);
+    field->addItem(tr("Creado o modificado"));
+    field->addItem(tr("Modificado"));
+    field->addItem(tr("Creado"));
+    form->addRow(tr("Fecha:"), field);
+
+    QSettings settings;
+    const QDate today = QDate::currentDate();
+    const auto makeDate = [&](const QString &key, const QDate &fallback) {
+        auto *edit = new QDateEdit(&dialog);
+        edit->setCalendarPopup(true);
+        edit->setDisplayFormat(QStringLiteral("dd/MM/yyyy"));
+        const QDate saved = settings.value(key).toDate();
+        edit->setDate(saved.isValid() ? saved : fallback);
+        return edit;
+    };
+    auto *fromCheck = new QCheckBox(tr("Desde:"), &dialog);
+    auto *fromDate = makeDate(QStringLiteral("search/datesFrom"), today.addMonths(-1));
+    auto *toCheck = new QCheckBox(tr("Hasta:"), &dialog);
+    auto *toDate = makeDate(QStringLiteral("search/datesTo"), today);
+    field->setCurrentIndex(qBound(0, settings.value(QStringLiteral("search/datesField"), 0).toInt(), 2));
+    fromCheck->setChecked(settings.value(QStringLiteral("search/datesUseFrom"), true).toBool());
+    toCheck->setChecked(settings.value(QStringLiteral("search/datesUseTo"), true).toBool());
+    fromDate->setEnabled(fromCheck->isChecked());
+    toDate->setEnabled(toCheck->isChecked());
+    connect(fromCheck, &QCheckBox::toggled, fromDate, &QWidget::setEnabled);
+    connect(toCheck, &QCheckBox::toggled, toDate, &QWidget::setEnabled);
+    form->addRow(fromCheck, fromDate);
+    form->addRow(toCheck, toDate);
+    layout->addLayout(form);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Buscar"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancelar"));
+    QPushButton *clear = buttons->addButton(tr("Quitar fechas"), QDialogButtonBox::ResetRole);
+    bool clearRequested = false;
+    connect(clear, &QPushButton::clicked, &dialog, [&] {
+        clearRequested = true;
+        dialog.accept();
+    });
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    // Lo que hubiera de fechas en el buscador se sustituye por lo nuevo.
+    QString text = m_searchEdit->text();
+    text.replace(dateFilterPattern(), QString());
+    text = text.simplified();
+
+    if (!clearRequested && (fromCheck->isChecked() || toCheck->isChecked())) {
+        QDate from = fromDate->date();
+        QDate to = toDate->date();
+        if (fromCheck->isChecked() && toCheck->isChecked() && from > to) {
+            std::swap(from, to);
+        }
+        settings.setValue(QStringLiteral("search/datesField"), field->currentIndex());
+        settings.setValue(QStringLiteral("search/datesUseFrom"), fromCheck->isChecked());
+        settings.setValue(QStringLiteral("search/datesUseTo"), toCheck->isChecked());
+        settings.setValue(QStringLiteral("search/datesFrom"), from);
+        settings.setValue(QStringLiteral("search/datesTo"), to);
+        // "2025-03-01..2025-03-31": los dos días enteros, en la hora local.
+        const QString range = (fromCheck->isChecked() ? from.toString(Qt::ISODate) : QString())
+            + QStringLiteral("..") + (toCheck->isChecked() ? to.toString(Qt::ISODate) : QString());
+        QString filter;
+        switch (field->currentIndex()) {
+        case 1:  filter = QStringLiteral("modified:") + range; break;
+        case 2:  filter = QStringLiteral("created:") + range; break;
+        default: filter = QStringLiteral("(modified:%1 OR created:%1)").arg(range); break;
+        }
+        text = text.isEmpty() ? filter : text + QLatin1Char(' ') + filter;
+    }
+    m_searchEdit->setText(text);
+    m_searchEdit->setFocus();
+    if (!text.isEmpty()) {
+        runSearch();
+    }
 }
 
 void MainWindow::runSearch()

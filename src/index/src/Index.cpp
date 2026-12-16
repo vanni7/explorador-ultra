@@ -25,7 +25,9 @@ namespace eu::index {
 
 namespace {
 
-constexpr int schemaVersion = 1;
+// 2: columna `fold` con el nombre sin mayúsculas ni acentos (búsqueda sin
+// acentos). Un índice de la versión 1 se vacía y se vuelve a crear solo.
+constexpr int schemaVersion = 2;
 
 /// Bits de la columna `flags`.
 enum Flag : int {
@@ -34,6 +36,20 @@ enum Flag : int {
     HiddenFlag = 4,
     BrokenSymlinkFlag = 8,
 };
+
+/// Valor de la columna `fold`: el nombre sin mayúsculas ni acentos, para que
+/// las pistas de la búsqueda (ya plegadas) lo encuentren con LIKE. Si el
+/// nombre es ASCII se deja NULL: LIKE ya pliega las mayúsculas ASCII y así
+/// el índice no crece para la mayoría de los nombres.
+QVariant foldColumn(const QString &name)
+{
+    for (const QChar character : name) {
+        if (character.unicode() >= 0x80) {
+            return search::foldForSearch(name);
+        }
+    }
+    return QVariant(QMetaType(QMetaType::QString));
+}
 
 qint64 steadyNowMs()
 {
@@ -205,7 +221,7 @@ core::Result<Index> Index::open(const QString &databasePath, const QString &root
                                "hidden INTEGER NOT NULL)"),
                 QStringLiteral("CREATE TABLE entries(dir_id INTEGER NOT NULL, name TEXT NOT NULL, "
                                "size INTEGER NOT NULL, mtime INTEGER NOT NULL, ctime INTEGER NOT NULL, "
-                               "flags INTEGER NOT NULL, PRIMARY KEY(dir_id, name)) WITHOUT ROWID"),
+                               "flags INTEGER NOT NULL, fold TEXT, PRIMARY KEY(dir_id, name)) WITHOUT ROWID"),
                 QStringLiteral("PRAGMA user_version=%1").arg(schemaVersion),
             };
             for (const QString &statement : statements) {
@@ -319,8 +335,8 @@ core::Result<SyncProgress> Index::sync(const QString &folder, const SyncOptions 
     loadEntries.setForwardOnly(true);
     loadEntries.prepare(QStringLiteral("SELECT name, size, mtime, flags FROM entries WHERE dir_id = ?"));
     QSqlQuery writeEntry(database);
-    writeEntry.prepare(QStringLiteral("INSERT OR REPLACE INTO entries(dir_id, name, size, mtime, ctime, flags) "
-                                      "VALUES(?, ?, ?, ?, ?, ?)"));
+    writeEntry.prepare(QStringLiteral("INSERT OR REPLACE INTO entries(dir_id, name, size, mtime, ctime, flags, fold) "
+                                      "VALUES(?, ?, ?, ?, ?, ?, ?)"));
     QSqlQuery deleteEntry(database);
     deleteEntry.prepare(QStringLiteral("DELETE FROM entries WHERE dir_id = ? AND name = ?"));
     // Todo lo que cuelga de una carpeta: su ruta, o las que empiezan por
@@ -517,6 +533,7 @@ core::Result<SyncProgress> Index::sync(const QString &folder, const SyncOptions 
                 writeEntry.bindValue(3, entry.modifiedMs);
                 writeEntry.bindValue(4, entry.createdMs);
                 writeEntry.bindValue(5, flags);
+                writeEntry.bindValue(6, foldColumn(entry.name));
                 if (!writeEntry.exec()) {
                     failed = true;
                     break;
@@ -674,7 +691,7 @@ search::SearchSummary Index::search(const QStringList &roots, const search::Quer
                 // La base descarta casi todo sin que haya que traer la fila.
                 QStringList alternatives;
                 for (qsizetype i = 0; i < hints.size(); ++i) {
-                    alternatives.append(QStringLiteral("e.name LIKE ? ESCAPE '\\'"));
+                    alternatives.append(QStringLiteral("COALESCE(e.fold, e.name) LIKE ? ESCAPE '\\'"));
                 }
                 sql += QStringLiteral(" AND (") + alternatives.join(QStringLiteral(" OR ")) + QLatin1Char(')');
             }

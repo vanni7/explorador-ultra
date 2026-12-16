@@ -46,7 +46,7 @@ El **menú contextual** (clic derecho en la lista) reúne lo anterior y además:
 
 ## Buscar
 - **Filtro** (Ctrl+I): deja a la vista solo lo que cumple, a cada tecla, en la carpeta abierta.
-- **Buscador** (Ctrl+F): busca en la carpeta y sus subcarpetas, en toda la unidad o en todas (botón **Opciones**). Admite comodines (`*.pdf`), `ext:`, `size:>5MB`, fechas, `OR`, `NOT`, expresiones regulares y buscar dentro de los documentos. Todo en [`SEARCH_SYNTAX.md`](SEARCH_SYNTAX.md).
+- **Buscador** (Ctrl+F): busca en la carpeta y sus subcarpetas, en toda la unidad o en todas (botón **Opciones**). No distingue mayúsculas ni acentos en los nombres (`ArChivo_accion` encuentra `Archivo_Acción.docx`). El **calendario** dentro del buscador (o Opciones → Buscar por fechas…) busca lo creado o modificado entre dos fechas. Admite comodines (`*.pdf`), `ext:`, `size:>5MB`, fechas, `OR`, `NOT`, expresiones regulares y buscar dentro de los documentos. Todo en [`SEARCH_SYNTAX.md`](SEARCH_SYNTAX.md).
 - **Índice** (Ver → Índice de búsqueda…): opcional; anota los nombres de las unidades elegidas para que buscar en una unidad entera tarde décimas de segundo. En Windows, el **servicio opcional** de la misma ventana evita recorrer el disco al arrancar (pide permiso de administrador; se puede quitar cuando se quiera).
 - **Índice de contenido** (Ver → Índice de contenido…): opcional; guarda el texto de los documentos de las carpetas elegidas para buscar dentro de ellos al instante.
 - Los índices se ponen al día **al abrir la aplicación** y cuando lo pides con **Ver → Actualizar los índices ahora**; mover o copiar archivos no los despierta. Hasta entonces, una búsqueda por índice puede no ver lo que cambió en la sesión («Verificar en disco» recorre las carpetas).

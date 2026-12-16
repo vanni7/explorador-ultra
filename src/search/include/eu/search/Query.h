@@ -93,10 +93,9 @@ public:
     Qt::CaseSensitivity caseSensitivity() const { return m_caseSensitivity; }
 
     /// Textos de los que el nombre de todo elemento que cumpla la consulta
-    /// contiene con seguridad al menos uno (sin distinguir mayúsculas). Vacío
-    /// si no se puede asegurar nada. Le sirve al índice para descartar filas
-    /// antes de evaluarlas. Solo ASCII: lo que una base de datos compara
-    /// igual que esta clase.
+    /// contiene con seguridad al menos uno, comparando con foldForSearch(nombre)
+    /// sin distinguir mayúsculas ASCII. Vacío si no se puede asegurar nada.
+    /// Le sirve al índice para descartar filas antes de evaluarlas.
     QStringList nameHints() const { return m_nameHints; }
 
     /// Filtros que aparecen en la consulta y esta versión todavía no sabe
@@ -118,7 +117,13 @@ private:
     QStringList m_requiredContentTerms;
     Qt::CaseSensitivity m_caseSensitivity = Qt::CaseInsensitive;
     QStringList m_nameHints;
+    bool m_foldsNames = false;   ///< Algún término compara el nombre sin acentos.
 };
+
+/// El texto como lo compara la búsqueda cuando no distingue mayúsculas: en
+/// minúsculas y sin acentos ("Acción" → "accion"; "Ñandú" → "nandu"). Lo usa
+/// también el índice para guardar la clave de cada nombre.
+QString foldForSearch(QStringView text);
 
 /// Interpreta un tamaño escrito por el usuario: "10MB", "1,5 GiB", "300".
 /// Unidades decimales (kB, MB, GB, TB = 1000ⁿ) y binarias (KiB, MiB… = 1024ⁿ);
