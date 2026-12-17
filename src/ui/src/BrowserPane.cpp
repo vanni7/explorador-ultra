@@ -589,11 +589,34 @@ BrowserPane::BrowserPane(tasks::Scheduler &scheduler, fs::DirectoryWatcher &watc
     // El fragmento, justo después del nombre: es lo que se quiere leer.
     m_resultsView->header()->moveSection(m_resultsView->header()->visualIndex(SearchResultsModel::SnippetColumn), 1);
 
+    // Los mismos resultados en miniaturas, con la misma selección: se ve una
+    // u otra según la vista de la pestaña (la que tenía al buscar, o la que
+    // se elija después).
+    m_resultsThumbView = new ThumbnailView(m_resultsModel, m_searchPage);
+    m_resultsThumbView->installEventFilter(this);
+    {
+        QItemSelectionModel *own = m_resultsThumbView->selectionModel();
+        m_resultsThumbView->setSelectionModel(m_resultsView->selectionModel());
+        delete own;
+    }
+    m_resultsThumbView->onZoom = [this](int steps) { emit thumbnailZoomRequested(steps); };
+    m_resultsThumbView->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_resultsThumbView, &QWidget::customContextMenuRequested, this, [this](const QPoint &position) {
+        emit contextMenuRequested(m_resultsThumbView->viewport()->mapToGlobal(position));
+    });
+    connect(m_resultsThumbView, &QAbstractItemView::activated, this, &BrowserPane::onResultActivated);
+
+    auto *resultsHost = new QWidget(m_searchPage);
+    m_resultsStack = new QStackedLayout(resultsHost);
+    m_resultsStack->setContentsMargins(0, 0, 0, 0);
+    m_resultsStack->addWidget(m_resultsView);
+    m_resultsStack->addWidget(m_resultsThumbView);
+
     auto *searchLayout = new QVBoxLayout(m_searchPage);
     searchLayout->setContentsMargins(0, 0, 0, 0);
     searchLayout->setSpacing(0);
     searchLayout->addWidget(searchBar);
-    searchLayout->addWidget(m_resultsView, 1);
+    searchLayout->addWidget(resultsHost, 1);
     m_stack->addWidget(m_searchPage);
 
     connect(m_resultsView, &QTreeView::activated, this, &BrowserPane::onResultActivated);
@@ -731,6 +754,32 @@ QAbstractItemView *BrowserPane::fileView() const
     return m_view;
 }
 
+QAbstractItemView *BrowserPane::resultsFileView() const
+{
+    if (m_viewMode == ViewMode::Thumbnails) {
+        return m_resultsThumbView;
+    }
+    return m_resultsView;
+}
+
+void BrowserPane::showResultsInViewMode()
+{
+    QAbstractItemView *wanted = resultsFileView();
+    if (m_resultsStack->currentWidget() == wanted) {
+        return;
+    }
+    const bool hadFocus = m_resultsView->hasFocus() || m_resultsThumbView->hasFocus();
+    m_resultsStack->setCurrentWidget(wanted);
+    // Lo seleccionado sigue a la vista.
+    const QModelIndex current = m_resultsView->selectionModel()->currentIndex();
+    if (current.isValid()) {
+        wanted->scrollTo(current);
+    }
+    if (hadFocus) {
+        wanted->setFocus();
+    }
+}
+
 QWidget *BrowserPane::filesPage() const
 {
     if (m_viewMode == ViewMode::Columns && !showsArchive()) {
@@ -766,6 +815,8 @@ void BrowserPane::setViewMode(ViewMode mode)
     if (wasShowingFiles) {
         m_stack->setCurrentWidget(filesPage());
     }
+    // En unos resultados también se cambia entre la lista y las miniaturas.
+    showResultsInViewMode();
     // Lo seleccionado sigue a la vista.
     const QModelIndex current = m_view->selectionModel()->currentIndex();
     if (current.isValid()) {
@@ -779,11 +830,13 @@ void BrowserPane::setViewMode(ViewMode mode)
 void BrowserPane::setThumbnailService(thumbs::ThumbnailService *service)
 {
     m_thumbView->setThumbnailService(service);
+    m_resultsThumbView->setThumbnailService(service);
 }
 
 void BrowserPane::setThumbnailSize(int size)
 {
     m_thumbView->setThumbnailSize(size);
+    m_resultsThumbView->setThumbnailSize(size);
 }
 
 void BrowserPane::setListIconSize(int size)
@@ -797,11 +850,13 @@ void BrowserPane::setListIconSize(int size)
 void BrowserPane::setInlinePlayer(InlinePlayer *player)
 {
     m_thumbView->setInlinePlayer(player);
+    m_resultsThumbView->setInlinePlayer(player);
 }
 
 void BrowserPane::setInlinePlaybackEnabled(bool enabled)
 {
     m_thumbView->setPlaybackEnabled(enabled);
+    m_resultsThumbView->setPlaybackEnabled(enabled);
 }
 
 void BrowserPane::setMoveByDefaultRule(MoveByDefaultRule rule)
@@ -962,6 +1017,8 @@ void BrowserPane::changePath(const QString &path, const QString &nameToSelect)
         m_model->clear();
         m_selectedNames.clear();
         m_currentName.clear();
+        // Los resultados se ven con la vista que tiene la pestaña al buscar.
+        showResultsInViewMode();
         m_stack->setCurrentWidget(m_searchPage);
         startSearch();
     } else if (showsVolumes()) {
@@ -1044,7 +1101,7 @@ void BrowserPane::focusContent()
     if (showsVolumes()) {
         m_volumesView->setFocus();
     } else if (showsSearch()) {
-        m_resultsView->setFocus();
+        resultsFileView()->setFocus();
     } else {
         fileView()->setFocus();
     }
@@ -1215,7 +1272,7 @@ bool BrowserPane::eventFilter(QObject *watched, QEvent *event)
         const auto *key = static_cast<QKeyEvent *>(event);
         const bool plain = (key->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier;
         const bool up = key->key() == Qt::Key_Backspace
-            || (key->key() == Qt::Key_Left && watched != m_thumbView);
+            || (key->key() == Qt::Key_Left && watched != m_thumbView && watched != m_resultsThumbView);
         if (plain && up && canGoUp()) {
             goUp();
             return true;

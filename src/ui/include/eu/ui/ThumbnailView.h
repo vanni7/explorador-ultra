@@ -1,6 +1,7 @@
 // Explorador Ultra — SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "eu/fs/Entry.h"
 #include "eu/ui/FileClipboard.h"
 
 #include <QListView>
@@ -17,6 +18,7 @@ namespace eu::ui {
 
 class DirectoryModel;
 class InlinePlayer;
+class SearchResultsModel;
 
 /// Vista de miniaturas de una carpeta (SPEC §5.5): una cuadrícula con la
 /// imagen de cada archivo y su nombre debajo.
@@ -25,12 +27,24 @@ class InlinePlayer;
 /// de selección, la misma selección: cambiar de vista no pierde nada.
 /// Las miniaturas se piden solo al pintar, es decir, solo de lo que se ve;
 /// lo pedido que deja de verse al desplazarse se cancela.
+///
+/// También enseña los resultados de una búsqueda (con el modelo de
+/// resultados): entonces no se renombra ni se suelta nada sobre ella.
 class ThumbnailView : public QListView
 {
     Q_OBJECT
 
 public:
     ThumbnailView(DirectoryModel *model, QWidget *parent = nullptr);
+    /// Miniaturas de los resultados de una búsqueda.
+    ThumbnailView(SearchResultsModel *results, QWidget *parent = nullptr);
+
+    /// Lo que enseña, venga de una carpeta o de unos resultados (fila a fila).
+    int itemCount() const;
+    const fs::Entry &entryAt(int row) const;
+    QString pathAt(int row) const;
+    /// El texto del tamaño (vacío en las carpetas cuyo peso no se conoce).
+    QString sizeTextAt(int row) const;
 
     /// Sin servicio se ven los iconos del tipo, a tamaño grande.
     void setThumbnailService(thumbs::ThumbnailService *service);
@@ -90,8 +104,10 @@ private:
     void setDropTarget(bool active, int row);
     void scheduleRetain();
     void updateGrid();
+    void setUp(QAbstractItemModel *items);
 
-    DirectoryModel *m_model;
+    DirectoryModel *m_model = nullptr;          ///< Si enseña una carpeta.
+    SearchResultsModel *m_results = nullptr;    ///< Si enseña unos resultados.
     thumbs::ThumbnailService *m_service = nullptr;
     int m_size = 160;
     bool m_showSizes = false;

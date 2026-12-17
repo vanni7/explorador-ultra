@@ -7,6 +7,7 @@
 #include "eu/ui/EntrySort.h"
 #include "eu/ui/InlinePlayer.h"
 #include "eu/ui/Locations.h"
+#include "eu/ui/SearchResultsModel.h"
 
 #include <QApplication>
 #include <QDir>
@@ -53,8 +54,7 @@ qsizetype stemOf(const QString &name)
 class ThumbnailDelegate : public QStyledItemDelegate
 {
 public:
-    ThumbnailDelegate(ThumbnailView *view, DirectoryModel *model)
-        : QStyledItemDelegate(view), m_view(view), m_model(model)
+    explicit ThumbnailDelegate(ThumbnailView *view) : QStyledItemDelegate(view), m_view(view)
     {
     }
 
@@ -103,11 +103,11 @@ public:
         const int row = index.row();
         thumbs::ThumbnailCache::Entry thumbnail;
         bool isDirectory = false;
-        if (service != nullptr && row >= 0 && row < m_model->rowCount()) {
-            const fs::Entry &entry = m_model->entryAt(row);
+        if (service != nullptr && row >= 0 && row < m_view->itemCount()) {
+            const fs::Entry &entry = m_view->entryAt(row);
             isDirectory = entry.isDirectory && !entry.isSymlink;
             thumbs::ThumbnailRequest request;
-            request.path = m_model->filePath(row);
+            request.path = m_view->pathAt(row);
             request.size = isDirectory ? 0 : entry.size;
             request.modifiedMs = entry.modifiedMs;
             request.isDirectory = isDirectory;
@@ -170,7 +170,7 @@ public:
         // Con «Calcular el tamaño de las carpetas», el tamaño debajo del nombre
         // (el de la carpeta, en cuanto se conoce; el de un archivo, siempre).
         if (m_view->showsSizes()) {
-            const QString sizeText = m_model->index(row, int(Column::Size)).data(Qt::DisplayRole).toString();
+            const QString sizeText = m_view->sizeTextAt(row);
             if (!sizeText.isEmpty()) {
                 // Justo debajo del nombre, ocupe este una línea o dos.
                 const int nameLines = shown.contains(QChar(QChar::LineSeparator)) ? 2 : 1;
@@ -195,7 +195,7 @@ public:
             m_view->onEditingStarted();
         }
         if (auto *lineEdit = qobject_cast<QLineEdit *>(editor)) {
-            const fs::Entry &entry = m_model->entryAt(index.row());
+            const fs::Entry &entry = m_view->entryAt(index.row());
             const qsizetype length = entry.isDirectory ? entry.name.size() : stemOf(entry.name);
             lineEdit->setAlignment(Qt::AlignHCenter);
             // Como en la vista detallada: se selecciona el nombre sin la extensión.
@@ -223,7 +223,7 @@ private:
             return;
         }
         InlinePlayer *player = m_view->inlinePlayer();
-        const bool playing = player->isPlaying() && player->path() == m_model->filePath(row);
+        const bool playing = player->isPlaying() && player->path() == m_view->pathAt(row);
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setRenderHint(QPainter::SmoothPixmapTransform);
@@ -282,12 +282,60 @@ private:
     }
 
     ThumbnailView *m_view;
-    DirectoryModel *m_model;
 };
 
 } // namespace
 
 ThumbnailView::ThumbnailView(DirectoryModel *model, QWidget *parent) : QListView(parent), m_model(model)
+{
+    setUp(model);
+    setAccessibleName(tr("Miniaturas de la carpeta"));
+    // La lista solo atiende a su columna (el nombre): los tamaños de carpeta
+    // que van llegando cambian otra, y hay que repintar a mano.
+    connect(model, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex &topLeft, const QModelIndex &bottomRight) {
+        if (m_showSizes && topLeft.column() <= int(Column::Size) && bottomRight.column() >= int(Column::Size)
+            && isVisible() && !m_repaintTimer.isActive()) {
+            m_repaintTimer.start();
+        }
+    });
+}
+
+ThumbnailView::ThumbnailView(SearchResultsModel *results, QWidget *parent) : QListView(parent), m_results(results)
+{
+    setUp(results);
+    // Los resultados no se renombran aquí ni reciben lo que se suelta: son de
+    // muchas carpetas distintas (igual que en la lista de resultados).
+    setEditTriggers(QAbstractItemView::NoEditTriggers);
+    setAcceptDrops(false);
+    viewport()->setAcceptDrops(false);
+    setDragDropMode(QAbstractItemView::DragOnly);
+    setAccessibleName(tr("Miniaturas de los resultados de la búsqueda"));
+}
+
+int ThumbnailView::itemCount() const
+{
+    return m_model != nullptr ? m_model->rowCount() : m_results->count();
+}
+
+const fs::Entry &ThumbnailView::entryAt(int row) const
+{
+    return m_model != nullptr ? m_model->entryAt(row) : m_results->hitAt(row).entry;
+}
+
+QString ThumbnailView::pathAt(int row) const
+{
+    return m_model != nullptr ? m_model->filePath(row) : m_results->filePath(row);
+}
+
+QString ThumbnailView::sizeTextAt(int row) const
+{
+    const QModelIndex index = m_model != nullptr ? m_model->index(row, int(Column::Size))
+                                                 : m_results->index(row, SearchResultsModel::SizeColumn);
+    return index.data(Qt::DisplayRole).toString();
+}
+
+void ThumbnailView::setUp(QAbstractItemModel *items)
 {
     setViewMode(QListView::IconMode);
     setMovement(QListView::Static);         // los elementos no se recolocan a mano
@@ -311,9 +359,8 @@ ThumbnailView::ThumbnailView(DirectoryModel *model, QWidget *parent) : QListView
     // recibir lo que se suelta (Qt lo da por hecho: si no se recolocan, no
     // se suelta nada). Sin él, soltar un archivo sobre una carpeta no hacía nada.
     viewport()->setAcceptDrops(true);
-    setAccessibleName(tr("Miniaturas de la carpeta"));
-    setModel(model);
-    setItemDelegate(new ThumbnailDelegate(this, model));
+    setModel(items);
+    setItemDelegate(new ThumbnailDelegate(this));
     updateGrid();
     setMouseTracking(true);   // para saber sobre qué miniatura está el puntero
 
@@ -327,15 +374,6 @@ ThumbnailView::ThumbnailView(DirectoryModel *model, QWidget *parent) : QListView
     m_repaintTimer.setSingleShot(true);
     m_repaintTimer.setInterval(40);
     connect(&m_repaintTimer, &QTimer::timeout, viewport(), qOverload<>(&QWidget::update));
-    // La lista solo atiende a su columna (el nombre): los tamaños de carpeta
-    // que van llegando cambian otra, y hay que repintar a mano.
-    connect(model, &QAbstractItemModel::dataChanged, this,
-            [this](const QModelIndex &topLeft, const QModelIndex &bottomRight) {
-        if (m_showSizes && topLeft.column() <= int(Column::Size) && bottomRight.column() >= int(Column::Size)
-            && isVisible() && !m_repaintTimer.isActive()) {
-            m_repaintTimer.start();
-        }
-    });
 }
 
 void ThumbnailView::setThumbnailService(thumbs::ThumbnailService *service)
@@ -394,7 +432,8 @@ void ThumbnailView::setInlinePlayer(InlinePlayer *player)
         connect(player, &InlinePlayer::changed, viewport(), qOverload<>(&QWidget::update));
     }
     // Al cambiar de carpeta, lo que sonaba se para.
-    connect(m_model, &QAbstractItemModel::modelAboutToBeReset, this, &ThumbnailView::stopPlayback,
+    // (En unos resultados: al buscar de nuevo o al reordenarlos.)
+    connect(model(), &QAbstractItemModel::modelAboutToBeReset, this, &ThumbnailView::stopPlayback,
             Qt::UniqueConnection);
 }
 
@@ -417,11 +456,11 @@ QRect ThumbnailView::playButtonRect(const QRect &itemRect) const
 
 bool ThumbnailView::isPlayableRow(int row) const
 {
-    if (m_player == nullptr || row < 0 || row >= m_model->rowCount() || m_model->entryAt(row).isDirectory) {
+    if (m_player == nullptr || row < 0 || row >= itemCount() || entryAt(row).isDirectory) {
         return false;
     }
     // Todos los formatos de video y audio, haya o no FFmpeg para las miniaturas.
-    return thumbs::mediaKindFor(m_model->entryAt(row).name) != thumbs::MediaKind::None;
+    return thumbs::mediaKindFor(entryAt(row).name) != thumbs::MediaKind::None;
 }
 
 void ThumbnailView::togglePlayback(int row, bool fromKeyboard)
@@ -429,7 +468,7 @@ void ThumbnailView::togglePlayback(int row, bool fromKeyboard)
     if (!playbackEnabled() || !isPlayableRow(row)) {
         return;
     }
-    const QString path = m_model->filePath(row);
+    const QString path = pathAt(row);
     if (m_player->isPlaying() && m_player->path() == path) {
         m_player->stop();
         return;
@@ -442,8 +481,11 @@ void ThumbnailView::stopPlayback()
 {
     if (m_player != nullptr && m_player->isPlaying()) {
         // Solo lo que se reproduce en esta carpeta: el reproductor es de la ventana.
+        // De unos resultados: lo que suena es uno de ellos.
         const QString playing = m_player->path();
-        if (QFileInfo(playing).absolutePath() == QDir::cleanPath(m_model->path())) {
+        const bool ours = m_model != nullptr ? QFileInfo(playing).absolutePath() == QDir::cleanPath(m_model->path())
+                                             : m_results->rowOfPath(playing) >= 0;
+        if (ours) {
             m_player->stop();
         }
     }
@@ -458,7 +500,7 @@ void ThumbnailView::setHoverRow(int row)
     viewport()->update();
     // Se para cuando el puntero sale de lo que suena (si lo empezó el ratón).
     if (m_player != nullptr && m_player->isPlaying() && !m_playbackFromKeyboard
-        && (row < 0 || m_model->filePath(row) != m_player->path())) {
+        && (row < 0 || pathAt(row) != m_player->path())) {
         stopPlayback();
     }
 }
@@ -548,7 +590,7 @@ void ThumbnailView::currentChanged(const QModelIndex &current, const QModelIndex
     QListView::currentChanged(current, previous);
     // Lo que se empezó con el teclado se para al mover el cursor a otro elemento.
     if (m_player != nullptr && m_player->isPlaying() && m_playbackFromKeyboard
-        && (!current.isValid() || m_model->filePath(current.row()) != m_player->path())) {
+        && (!current.isValid() || pathAt(current.row()) != m_player->path())) {
         stopPlayback();
     }
 }
@@ -565,15 +607,15 @@ QSet<QString> ThumbnailView::visiblePaths() const
     // del mismo tamaño basta, y no hay que recorrer toda la carpeta.
     QSet<QString> paths;
     const QSize grid = gridSize();
-    if (grid.isEmpty() || m_model->rowCount() == 0) {
+    if (grid.isEmpty() || itemCount() == 0) {
         return paths;
     }
     const QRect area = viewport()->rect();
     for (int y = grid.height() / 4; y < area.height() + grid.height(); y += grid.height() / 2) {
         for (int x = grid.width() / 4; x < area.width(); x += grid.width() / 2) {
             const QModelIndex index = indexAt(QPoint(x, std::min(y, area.height() - 1)));
-            if (index.isValid() && index.row() < m_model->rowCount()) {
-                paths.insert(m_model->filePath(index.row()));
+            if (index.isValid() && index.row() < itemCount()) {
+                paths.insert(pathAt(index.row()));
             }
         }
     }
@@ -601,7 +643,7 @@ void ThumbnailView::resizeEvent(QResizeEvent *event)
 
 DropPlan ThumbnailView::planFor(const QDropEvent *event, int *targetRow) const
 {
-    if (m_model->path().isEmpty() || m_model->state() != DirectoryModel::State::Ready
+    if (m_model == nullptr || m_model->path().isEmpty() || m_model->state() != DirectoryModel::State::Ready
         || isArchiveLocation(m_model->path())) {
         return {};   // dentro de un comprimido no se suelta nada
     }
@@ -683,8 +725,8 @@ void ThumbnailView::paintEvent(QPaintEvent *event)
         return;
     }
     QRect frame = viewport()->rect();
-    if (m_dropRow >= 0 && m_dropRow < m_model->rowCount()) {
-        frame = visualRect(m_model->index(m_dropRow, 0));
+    if (m_dropRow >= 0 && m_dropRow < itemCount()) {
+        frame = visualRect(model()->index(m_dropRow, 0));
     }
     QPainter painter(viewport());
     painter.setPen(QPen(palette().color(QPalette::Highlight), 2));

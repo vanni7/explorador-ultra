@@ -2410,6 +2410,89 @@ private slots:
         QVERIFY(!pane->searchFromIndex());
     }
 
+    void searchResultsFollowTheViewMode()
+    {
+        QTemporaryDir data;
+        QTemporaryDir directory;
+        QVERIFY(QDir(directory.path()).mkpath(QStringLiteral("viaje")));
+        for (const QString &name : {QStringLiteral("playa.png"), QStringLiteral("viaje/playa 2.png")}) {
+            QImage image(300, 200, QImage::Format_RGB32);
+            image.fill(Qt::darkBlue);
+            QVERIFY(image.save(directory.filePath(name)));
+        }
+        writeFile(directory.filePath(QStringLiteral("monte.txt")), 10);
+
+        MainWindow window(m_scheduler, openJournal(data));
+        BrowserPane *pane = window.openTab(directory.path());
+        QVERIFY(waitReady(pane));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto waitSearch = [pane] {
+            return QTest::qWaitFor([pane] { return pane->searchState() == BrowserPane::SearchState::Finished; }, 20000);
+        };
+
+        // Con la vista Miniaturas elegida, los resultados salen en miniaturas.
+        window.setViewMode(BrowserPane::ViewMode::Thumbnails);
+        pane->search(QStringLiteral("playa"));
+        QVERIFY(waitSearch());
+        SearchResultsModel *results = pane->resultsModel();
+        QCOMPARE(results->count(), 2);
+        ThumbnailView *thumbnails = pane->resultsThumbnailView();
+        QVERIFY(thumbnails->isVisible());
+        QVERIFY(!pane->resultsView()->isVisible());
+        QCOMPARE(pane->resultsFileView(), static_cast<QAbstractItemView *>(thumbnails));
+        QCOMPARE(thumbnails->itemCount(), 2);
+
+        // Se piden las miniaturas de lo encontrado, también de otra carpeta.
+        thumbs::ThumbnailService *service = window.thumbnailService();
+        QVERIFY(service != nullptr);
+        const auto stateOf = [&](const QString &name) {
+            const QFileInfo info(directory.filePath(name));
+            thumbs::ThumbnailRequest request;
+            request.path = QDir::cleanPath(info.filePath());
+            request.size = info.size();
+            request.modifiedMs = info.lastModified().toMSecsSinceEpoch();
+            request.maxSide = 256;
+            return service->cache().lookupMemory(request).state;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(stateOf(QStringLiteral("viaje/playa 2.png")), thumbs::ThumbnailCache::State::Ready,
+                                  10000);
+
+        // Clic en una miniatura: la selección es la de los resultados.
+        const int deep = results->rowOfPath(QDir::cleanPath(directory.filePath(QStringLiteral("viaje/playa 2.png"))));
+        QVERIFY(deep >= 0);
+        QTest::mouseClick(thumbnails->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          thumbnails->visualRect(results->index(deep, 0)).center());
+        QCOMPARE(pane->selectedPaths(), QStringList{results->filePath(deep)});
+        QCOMPARE(pane->selectedCount(), 1);
+        QVERIFY(pane->currentItem().valid);
+
+        // Pasar a Detalles con los resultados a la vista: la lista, con lo mismo seleccionado.
+        window.setViewMode(BrowserPane::ViewMode::Details);
+        QVERIFY(pane->resultsView()->isVisible());
+        QVERIFY(!thumbnails->isVisible());
+        QCOMPARE(pane->selectedPaths(), QStringList{results->filePath(deep)});
+
+        // Buscar en Detalles o en Columnas: la lista de detalle.
+        window.setViewMode(BrowserPane::ViewMode::Columns);
+        pane->search(QStringLiteral("monte"));
+        QVERIFY(waitSearch());
+        QCOMPARE(results->count(), 1);
+        QVERIFY(pane->resultsView()->isVisible());
+        QCOMPARE(pane->resultsFileView(), static_cast<QAbstractItemView *>(pane->resultsView()));
+
+        // Activar una miniatura abre igual que en la lista (aquí, una carpeta).
+        window.setViewMode(BrowserPane::ViewMode::Thumbnails);
+        QVERIFY(thumbnails->isVisible());
+        pane->search(QStringLiteral("type:folder viaje"));
+        QVERIFY(waitSearch());
+        QCOMPARE(results->count(), 1);
+        emit thumbnails->activated(results->index(0, 0));
+        QCOMPARE(pane->currentPath(), QDir::cleanPath(directory.filePath(QStringLiteral("viaje"))));
+        QVERIFY(waitReady(pane));
+        QVERIFY(pane->thumbnailView()->isVisible());
+    }
+
     void thumbnailViewKeepsTheSelectionAndShowsImages()
     {
         QTemporaryDir data;

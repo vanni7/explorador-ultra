@@ -85,6 +85,11 @@ public:
     const search::SearchProgress &searchProgress() const { return m_searchProgress; }
     SearchResultsModel *resultsModel() const { return m_resultsModel; }
     QTreeView *resultsView() const { return m_resultsView; }
+    /// Los mismos resultados en miniaturas (comparten la selección con la lista).
+    ThumbnailView *resultsThumbnailView() const { return m_resultsThumbView; }
+    /// La vista de resultados que se ve: las miniaturas si la pestaña está en
+    /// vista Miniaturas; si no (Detalles o Columnas), la lista de detalle.
+    QAbstractItemView *resultsFileView() const;
     /// Da el índice completo que cubre una carpeta, si lo hay. Con esto las
     /// búsquedas que el índice puede contestar salen de él, al instante.
     using IndexResolver = std::function<std::optional<index::Index>(const QString &)>;
@@ -279,6 +284,9 @@ private:
     void onSearchSource(quint64 generation, bool fromIndex);
     void onSearchFinished(quint64 generation, const search::SearchSummary &summary);
     void onResultActivated(const QModelIndex &index);
+    /// Pone a la vista la lista o las miniaturas de los resultados, según la
+    /// vista de la pestaña.
+    void showResultsInViewMode();
     void updateSearchInfo();
     /// Mide en segundo plano las carpetas seleccionadas cuyo tamaño aún no se
     /// conoce, para que la barra de estado dé el peso de toda la selección.
@@ -311,6 +319,8 @@ private:
     // Resultados de búsqueda (ubicación "buscar:").
     QWidget *m_searchPage = nullptr;
     QTreeView *m_resultsView = nullptr;
+    ThumbnailView *m_resultsThumbView = nullptr;
+    QStackedLayout *m_resultsStack = nullptr;
     SearchResultsModel *m_resultsModel = nullptr;
     QLabel *m_searchInfo = nullptr;
     QPushButton *m_searchPauseButton = nullptr;
